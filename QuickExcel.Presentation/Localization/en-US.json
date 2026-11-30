@@ -691,6 +691,7 @@
   "-结果.xlsx": "-values.xlsx",
   "已导出 ": "Exported ",
   "↑↓ 选择 · Tab 补全 · F4 切换引用": "↑↓ Select · Tab Complete · F4 Toggle reference",
+  "↑↓ 选择 · Enter / Tab 确认": "↑↓ Select · Enter / Tab Accept",
   "{0}\n当前第 {1} 个参数 · F4 切换引用": "{0}\nArgument {1} · F4 Toggle reference",
   "工作簿与脚本": "Workbooks and scripts",
   "新建工作簿": "New Workbook",

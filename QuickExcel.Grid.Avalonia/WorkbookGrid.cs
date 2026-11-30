@@ -54,6 +54,7 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
     public event Action<Exception>? RenderingFailed;
     public event Action? ViewportChanged;
     public CellPosition Current => _current;
+    public bool IsCurrentCellSelected => _selection.Contains(new(_current.Row, _current.Column));
     public bool IsEditing => _editing;
     public bool IsReadOnly { get; private set; }
     public bool IsComposing => CellEditor.IsComposing;
@@ -63,6 +64,7 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
     public IReadOnlyList<GridRange> SelectionRanges => _selection.Ranges.Select(r => new GridRange(r.Top, r.Left, r.Bottom, r.Right)).ToArray();
     private double ViewWidth => Math.Max(0, _canvas.Bounds.Width / _zoom - HeaderWidth);
     private double ViewHeight => Math.Max(0, _canvas.Bounds.Height / _zoom - HeaderHeight);
+    public Rect CellViewportBounds => new(HeaderWidth * _zoom, HeaderHeight * _zoom, ViewWidth * _zoom, ViewHeight * _zoom);
 
     public WorkbookGrid()
     {

@@ -30,10 +30,19 @@ public sealed partial class MainWindow
             RibbonButton(RibbonIcon.RenameColumn, UiText.Get("重命名表列"), () => EditTableAsync(1)), RibbonButton(RibbonIcon.CalculatedColumn, UiText.Get("设置计算列"), () => EditTableAsync(2)));
         RibbonGroup(UiText.Get("数据"),UiText.Get("透视表"),RibbonButton(RibbonIcon.CreatePivot, UiText.Get("创建透视表"),CreatePivotAsync),RibbonButton(RibbonIcon.RefreshPivot, UiText.Get("刷新透视表"),RefreshPivotAsync),RibbonButton(RibbonIcon.PivotValues, UiText.Get("透视表转换为值"),ConvertPivotToValuesAsync));
         _grid.FilterRequested += column => _ = PerformAsync(() => FilterAsync(column));
-        AddHandler(KeyDownEvent, async (_, e) =>
-        { if (!e.Handled && e.Key == Key.Down && e.KeyModifiers == KeyModifiers.Alt && !_grid.IsEditing && !_formula.IsComposing &&
-              !AutomationPickerOwnsKeyboard)
-            { e.Handled = true; await PerformAsync(() => FilterAsync(_grid.Current.Column)); } }, RoutingStrategies.Tunnel);
+        // The window's access-key handler must see Down before we consume it to recognize the Alt chord.
+        _book.AddHandler(KeyDownEvent, async (_, e) =>
+        {
+            if (e.Handled || e.Key != Key.Down || e.KeyModifiers != KeyModifiers.Alt || _grid.IsEditing ||
+                _grid.IsComposing || _formula.IsComposing || AutomationPickerOwnsKeyboard || _validationValues.IsDropDownOpen) return;
+            e.Handled = true;
+            if ((_grid.IsKeyboardFocusWithin || _validationValues.IsKeyboardFocusWithin) && _validationValues.IsEffectivelyVisible)
+            {
+                _validationValues.Focus();
+                _validationValues.IsDropDownOpen = true;
+            }
+            else await PerformAsync(() => FilterAsync(_grid.Current.Column));
+        }, RoutingStrategies.Tunnel);
     }
     private WorksheetTable? CurrentTable => Document.Snapshot.Sheets[SheetIndex].Data.Tables.FirstOrDefault(t => t.Range.Contains(_grid.Current.Row, _grid.Current.Column));
     private async Task SortAsync(bool? descending)

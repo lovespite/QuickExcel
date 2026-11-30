@@ -75,7 +75,7 @@ public sealed partial class MainWindow : Window
         _grid.ResolveStyle = ConditionalPresentation.GetStyle;
         _grid.ResolveConditionalVisual = ConditionalPresentation.GetVisual;
         _grid.RenderingFailed += Error;
-        _grid.CommitCellAsync = CommitCellAsync;
+        _grid.CommitCellAsync = (index, owner, text) => CommitCellAsync(index, owner, text, _grid.CellEditor);
         _grid.BeforeSelection = CommitFormula;
         _grid.ZoomRequested += async zoom => await PerformAsync(() => ZoomAsync(zoom, preserveDraft: true));
         _grid.DraftEnded += () => { CloseFormulaHelp(); _grid.HighlightReference(null); };
@@ -93,6 +93,7 @@ public sealed partial class MainWindow : Window
             if (e.Key == Key.Enter) { e.Handled = true; if (await CommitFormulaAsync()) _grid.Select(_grid.Current); }
             if (e.Key == Key.Escape) { e.Handled = true; _formulaDirty = false; _formulaOwner = null; CloseFormulaHelp(); _grid.HighlightReference(null); UpdateFormula(); _grid.Select(_grid.Current); }
         }, RoutingStrategies.Tunnel);
+        InstallValidationCompletion();
         _sheets.SelectionChanged += async (_, _) =>
         {
             if (_synchronizing || _sheets.SelectedItem is not SheetItem selected || selected.Id == Document.Snapshot.ActiveSheetId) return;
@@ -243,9 +244,10 @@ public sealed partial class MainWindow : Window
 
         var sheet = new DockPanel();
         sheet.Children.Add(BuildSheetStrip());
-        DockPanel.SetDock(_validationPanel, Dock.Top);
-        sheet.Children.Add(_validationPanel);
-        sheet.Children.Add(_grid);
+        var viewport = new LayoutGrid();
+        viewport.Children.Add(_grid);
+        viewport.Children.Add(_validationOverlay);
+        sheet.Children.Add(viewport);
         LayoutGrid.SetRow(sheet, 2);
         layout.Children.Add(sheet);
         return layout;
@@ -387,19 +389,24 @@ public sealed partial class MainWindow : Window
         {
             var owner = _formulaOwner ?? new(Document.Snapshot.ActiveSheetId, _grid.Current.Row, _grid.Current.Column);
             var index = Document.Snapshot.Sheets.IndexOf(Document.Snapshot.GetSheet(owner.SheetId));
-            if (!await CommitCellAsync(index, new(owner.Row, owner.Column), _formula.Text ?? "")) return false;
+            if (!await CommitCellAsync(index, new(owner.Row, owner.Column), _formula.Text ?? "", _formula)) return false;
             _formulaDirty = false; _formulaOwner = null; CloseFormulaHelp(); _grid.HighlightReference(null); UpdateFormula(); return true;
         }
         finally { _formulaCommit = null; _formula.IsReadOnly = _grid.IsCellReadOnly(_grid.Current); }
     }
-    private async Task<bool> CommitCellAsync(int index, CellPosition owner, string text)
+    private async Task<bool> CommitCellAsync(int index, CellPosition owner, string text, CompositionTextBox? editor = null)
     {
         if (Document.IsReadOnly) return false;
         if (_workspace.IsBusy || _execution.IsRunning) return false;
         try
         {
             var snapshot = Document.Snapshot; var sheet = snapshot.Sheets[index];
-            var command = new SetCellsCommand([new(new(sheet.Id, owner.Row, owner.Column), CellInput.ParseForCell(text, snapshot, sheet, owner.Row, owner.Column))]);
+            var address = new CellAddress(sheet.Id, owner.Row, owner.Column);
+            var content = _validationOwner?.Address == address && _validationLiteral is { } literal &&
+                literal.Editor == editor && literal.Choice.Label == text
+                ? CellContent.FromLiteral(literal.Choice.Value, sheet.GetStyleId(owner.Row, owner.Column))
+                : CellInput.ParseForCell(text, snapshot, sheet, owner.Row, owner.Column);
+            var command = new SetCellsCommand([new(address, content)]);
             await _workspace.Editor.ExecuteAsync(command, ConfirmValidationAsync, snapshot.Revision);
             QueueCellEvent("cell.commit", sheet.Id, owner);
             Synchronize(); _status.Text = UiText.Get("已修改"); return true;
@@ -560,7 +567,7 @@ public sealed partial class MainWindow : Window
     }
     private async void Shortcuts(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || _grid.IsComposing || _formula.IsComposing) return;
+        if (e.Handled || _grid.IsComposing || _formula.IsComposing || _validationValues.IsDropDownOpen) return;
         if (!_book.IsVisible)
         {
             if (e.Key == Key.F12 && e.KeyModifiers == KeyModifiers.Control) { e.Handled = true; await PerformAsync(OpenAsync); return; }

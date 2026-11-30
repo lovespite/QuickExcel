@@ -1,4 +1,7 @@
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using QuickExcel.Core;
@@ -8,49 +11,201 @@ namespace QuickExcel.Desktop.Avalonia;
 
 public sealed partial class MainWindow
 {
-    private readonly StackPanel _validationPanel = new() { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new(8, 0, 8, 4), IsVisible = false };
-    private readonly ComboBox _validationValues = new() { MinWidth = 170, PlaceholderText = UiText.Get("选择列表值") };
-    private readonly TextBlock _validationHint = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    private bool _updatingValidation;
-    private sealed record ValidationValue(CellValue Value) { public override string ToString() => CellInput.DisplayText(Value); }
+    private readonly Canvas _validationOverlay = new() { ClipToBounds = true };
+    private readonly ComboBox _validationValues = new()
+    {
+        MinWidth = 0, MinHeight = 0, Padding = new(0), IsVisible = false, CornerRadius = new(4),
+        Background = Brush.Parse("#16766B"), BorderBrush = Brush.Parse("#105F56"), BorderThickness = new(1),
+        Resources =
+        {
+            ["ComboBoxBackgroundPointerOver"] = Brush.Parse("#10665D"), ["ComboBoxBorderBrushPointerOver"] = Brush.Parse("#0C534B"),
+            ["ComboBoxBackgroundPressed"] = Brush.Parse("#0B5049"), ["ComboBoxBorderBrushPressed"] = Brush.Parse("#093C36"),
+            ["ComboBoxBackgroundUnfocused"] = Brush.Parse("#10665D"), ["ComboBoxBackgroundBorderBrushFocused"] = Brush.Parse("#093C36")
+        }
+    };
+    private readonly Border _validationHint = new()
+    {
+        IsVisible = false, IsHitTestVisible = false, Padding = new(11, 7), CornerRadius = new(5),
+        Background = Brush.Parse("#F7FCFA"), BorderBrush = Brush.Parse("#8FB9AF"), BorderThickness = new(1),
+        BoxShadow = new BoxShadows(new BoxShadow { Blur = 7, OffsetY = 2, Color = Color.FromArgb(35, 20, 52, 45) })
+    };
+    private readonly TextBlock _validationHintTitle = new()
+    {
+        FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse("#165B50"), TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 2)
+    };
+    private readonly TextBlock _validationHintMessage = new() { Foreground = Brush.Parse("#243C36"), TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis };
+    private (Guid Session, CellAddress Address, long Revision)? _validationOwner;
+    private Popup? _validationPopup;
+    private sealed record ValidationValue(CellValue Value)
+    {
+        public string Label { get; } = CellInput.DisplayText(Value);
+        public override string ToString() => Label;
+    }
+    private Task<ValidationValue[]>? _validationChoices;
+    private Task<ValidationValue[]> ValidationChoicesAsync()
+    {
+        if (_validationChoices is not null) return _validationChoices;
+        var snapshot = Document.Snapshot;
+        var sheet = snapshot.Sheets[SheetIndex];
+        var cell = _grid.Current;
+        var rule = sheet.Data.Validations.First(v => v.Contains(cell) && v.Kind == ValidationKind.List);
+        return _validationChoices = Task.Run(() =>
+        {
+            if (_services.Calculator is not IWorkbookValidation validation) throw new NotSupportedException(UiText.Get("数据验证计算器不可用。"));
+            return validation.ListValues(snapshot, sheet.Id, cell, rule).Select(v => new ValidationValue(v)).ToArray();
+        });
+    }
     private void InstallValidation()
     {
-        _validationPanel.Children.Add(_validationValues); _validationPanel.Children.Add(_validationHint);
-        _validationValues.DropDownOpened += (_, _) =>
+        var hintBody = new DockPanel();
+        DockPanel.SetDock(_validationHintTitle, Dock.Top);
+        hintBody.Children.Add(_validationHintTitle);
+        hintBody.Children.Add(_validationHintMessage);
+        _validationHint.Child = hintBody;
+        _validationOverlay.Children.Add(_validationHint);
+        _validationOverlay.Children.Add(_validationValues);
+        AutomationProperties.SetName(_validationValues, UiText.Get("选择列表值"));
+        ToolTip.SetTip(_validationValues, UiText.Get("选择列表值"));
+        _validationValues.TemplateApplied += (_, e) =>
         {
+            // The Fluent template reserves a 32-DIP glyph column plus space for text.
+            // Give the arrow the full button face while retaining the native list and keyboard behavior.
+            var glyph = e.NameScope.Get<PathIcon>("DropDownGlyph");
+            e.NameScope.Get<Border>("Background").MinWidth = 0;
+            ((global::Avalonia.Controls.Grid)glyph.Parent!).ColumnDefinitions = new("0,*");
+            glyph.Margin = new(0);
+            glyph.HorizontalAlignment = HorizontalAlignment.Center;
+            glyph.Width = 12; glyph.Height = 8;
+            glyph.Data = Geometry.Parse("M0 1.6 L1.6 0 L6 4.4 L10.4 0 L12 1.6 L6 7.6 Z");
+            glyph.Foreground = Brushes.White;
+            _validationPopup = e.NameScope.Get<Popup>("PART_Popup");
+            _validationPopup.PlacementTarget = _grid;
+            _validationPopup.Placement = PlacementMode.BottomEdgeAlignedLeft;
+            PositionValidationControls();
+        };
+        _grid.ViewportChanged += PositionValidationControls;
+        _validationOverlay.SizeChanged += (_, _) => PositionValidationControls();
+        _grid.DrawingObjectSelectionChanged += PositionValidationControls;
+        _validationValues.DropDownOpened += async (_, _) =>
+        {
+            CloseValidationMatches();
+            var owner = _validationOwner;
             try
             {
-                var snapshot = Document.Snapshot; var sheet = snapshot.Sheets[SheetIndex]; var rule = sheet.Data.Validations.First(v => v.Contains(_grid.Current) && v.Kind == ValidationKind.List);
-                if (_services.Calculator is not IWorkbookValidation validation) throw new NotSupportedException(UiText.Get("数据验证计算器不可用。"));
-                _updatingValidation = true; _validationValues.ItemsSource = validation.ListValues(snapshot, sheet.Id, _grid.Current, rule).Select(v => new ValidationValue(v)).ToArray();
+                if (owner is null || _grid.IsComposing || _formula.IsComposing)
+                { _validationValues.IsDropDownOpen = false; return; }
+                var choices = await ValidationChoicesAsync();
+                if (owner != _validationOwner || !_validationValues.IsDropDownOpen) return;
+                _validationValues.SelectedIndex = -1;
+                _validationValues.ItemsSource = choices;
             }
-            catch (Exception ex) { Error(ex); _validationValues.IsDropDownOpen = false; }
-            finally { _updatingValidation = false; }
+            catch (Exception ex) { if (owner == _validationOwner) { Error(ex); _validationValues.IsDropDownOpen = false; } }
         };
         _validationValues.SelectionChanged += async (_, _) =>
         {
-            if (_updatingValidation || _validationValues.SelectedItem is not ValidationValue value) return;
-            var sheet = Document.Snapshot.ActiveSheetId; var owner = _grid.Current;
+            if (_validationOwner is not { } owner || _validationValues.SelectedItem is not ValidationValue value) return;
             await PerformAsync(async () =>
             {
-                if (!await CommitEditorsAsync()) return;
-                await ExecuteAsync(new SetCellsCommand([new(new(sheet, owner.Row, owner.Column), CellContent.FromLiteral(value.Value, Document.Snapshot.GetSheet(sheet).GetStyleId(owner.Row, owner.Column)))]));
+                if (_grid.IsEditing || _formulaDirty)
+                {
+                    if (_grid.IsComposing || _formula.IsComposing) return;
+                    var editor = _grid.IsEditing ? _grid.CellEditor : _formula;
+                    SetValidationDraft(editor, value);
+                    await CommitEditorsAsync();
+                    return;
+                }
+                if (!await CommitEditorsAsync() || _validationOwner is not { } current ||
+                    current.Session != owner.Session || current.Address != owner.Address) return;
+                var address = owner.Address;
+                var style = Document.Snapshot.GetSheet(address.SheetId).GetStyleId(address.Row, address.Column);
+                await ExecuteAsync(new SetCellsCommand([new(address, CellContent.FromLiteral(value.Value, style))]), current.Revision);
             });
+        };
+        _validationValues.DropDownClosed += (_, _) =>
+        {
+            if (_validationValues.IsKeyboardFocusWithin) _grid.CellEditor.Focus();
         };
     }
     private void UpdateValidation()
     {
-        var rule = Document.Snapshot.Sheets[SheetIndex].Data.Validations.FirstOrDefault(v => v.Contains(_grid.Current));
-        _updatingValidation = true;
-        try
+        var snapshot = Document.Snapshot;
+        var cell = _grid.Current;
+        var rule = _grid.IsCurrentCellSelected ? snapshot.Sheets[SheetIndex].Data.Validations.FirstOrDefault(v => v.Contains(cell)) : null;
+        var previous = _validationOwner;
+        _validationOwner = rule is { Kind: ValidationKind.List, ShowDropDown: true } && !_grid.IsCellReadOnly(cell)
+            ? (Document.Session.SessionId, new(snapshot.ActiveSheetId, cell.Row, cell.Column), snapshot.Revision) : null;
+        if (previous != _validationOwner)
         {
-            _validationValues.ItemsSource = null; _validationValues.SelectedIndex = -1;
-            _validationValues.IsVisible = rule is { Kind: ValidationKind.List, ShowDropDown: true };
-            _validationHint.Text = rule is { ShowInput: true } ? (rule.InputTitle ?? UiText.Get("录入提示")) + "：" + (rule.InputMessage ?? UiText.Get("此单元格设置了数据验证。")) : "";
-            ToolTip.SetTip(_validationHint, _validationHint.Text); _validationHint.IsVisible = !string.IsNullOrEmpty(_validationHint.Text);
-            _validationPanel.IsVisible = _validationValues.IsVisible || _validationHint.IsVisible;
+            CloseValidationMatches();
+            _validationChoices = null;
+            _validationLiteral = null;
+            _validationValues.IsDropDownOpen = false;
+            _validationValues.ItemsSource = null;
         }
-        finally { _updatingValidation = false; }
+        _validationHintTitle.Text = rule is { ShowInput: true } ? rule.InputTitle ?? UiText.Get("录入提示") : null;
+        _validationHintMessage.Text = rule is { ShowInput: true } ? rule.InputMessage ?? UiText.Get("此单元格设置了数据验证。") : null;
+        PositionValidationControls();
+    }
+    private void PositionValidationControls()
+    {
+        Rect? anchor = (_validationOwner != null || _validationHintMessage.Text != null) && _grid.SelectedDrawingObject is null
+            ? _grid.GetCellBounds(_grid.Current) : null;
+        if (anchor is { } visibleCell) _validationMatchPopup.PlacementRect = visibleCell;
+        else CloseValidationMatches();
+        if (anchor is { } hintCell && _validationHintMessage.Text != null)
+        {
+            _validationHint.IsVisible = true;
+            PositionValidationHint(hintCell);
+        }
+        else _validationHint.IsVisible = false;
+        if (_validationOwner is null || anchor is not { } cell)
+        {
+            _validationValues.IsDropDownOpen = false;
+            _validationValues.IsVisible = false;
+            return;
+        }
+
+        // Leave room for the filter arrow and the fill handle on the cell border.
+        var rightInset = _grid.HasFilterButton(_grid.Current) ? 22 * _grid.Zoom : 2;
+        var width = Math.Min(26, cell.Width - rightInset);
+        var height = Math.Min(22, cell.Height - 4);
+        _validationValues.IsVisible = width >= 10 && height >= 8;
+        if (!_validationValues.IsVisible) { _validationValues.IsDropDownOpen = false; return; }
+        _validationValues.Width = width;
+        _validationValues.Height = height;
+        Canvas.SetLeft(_validationValues, cell.Right - rightInset - width);
+        Canvas.SetTop(_validationValues, cell.Center.Y - height / 2);
+        if (_validationPopup is { } popup)
+        {
+            popup.PlacementRect = cell;
+            popup.MinWidth = Math.Clamp(cell.Width, 150, 400);
+            if (popup.Child is { } list) list.MinWidth = popup.MinWidth;
+        }
+    }
+    private void PositionValidationHint(Rect cell)
+    {
+        const double gap = 7;
+        var view = _grid.CellViewportBounds;
+        _validationHint.MaxWidth = Math.Min(300, view.Width);
+        _validationHint.MaxHeight = view.Height;
+        _validationHint.Measure(view.Size);
+        var size = _validationHint.DesiredSize;
+
+        var x = cell.Right + gap;
+        var y = cell.Top;
+        if (x + size.Width > view.Right)
+        {
+            x = cell.Left - gap - size.Width;
+            if (x < view.Left)
+            {
+                x = cell.Left;
+                y = cell.Bottom + gap;
+                if (y + size.Height > view.Bottom && cell.Top - view.Top > view.Bottom - cell.Bottom)
+                    y = cell.Top - gap - size.Height;
+            }
+        }
+        Canvas.SetLeft(_validationHint, Math.Clamp(x, view.Left, Math.Max(view.Left, view.Right - size.Width)));
+        Canvas.SetTop(_validationHint, Math.Clamp(y, view.Top, Math.Max(view.Top, view.Bottom - size.Height)));
     }
     private async Task EditValidationAsync()
     {

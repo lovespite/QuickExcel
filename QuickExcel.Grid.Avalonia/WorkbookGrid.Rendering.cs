@@ -26,6 +26,7 @@ public sealed partial class WorkbookGrid
     public double LastContentRenderMilliseconds { get; private set; }
     public long CachedNativeBytes => _pictureBytes + _imageBytes;
     public event Action<string, long>? RenderingTrace;
+    public bool HasFilterButton(CellPosition cell) => FilterHeader(cell.Row, cell.Column) is not null;
     private string? FilterHeader(int row, int column)
     {
         if (Sheet.Data.Filter is { } filter && filter.Range.Top == row && column >= filter.Range.Left && column <= filter.Range.Right && filter.Columns.GetValueOrDefault(column)?.ShowButton != false)
