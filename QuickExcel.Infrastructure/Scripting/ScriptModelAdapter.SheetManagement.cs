@@ -194,11 +194,7 @@ internal sealed partial class ScriptModelAdapter
         if (rows < 0 || rows >= WorkbookLimits.MaxRows || columns < 0 || columns >= WorkbookLimits.MaxColumns)
             throw Invalid("冻结行列数超出范围。");
         if (rows == 0 && columns == 0)
-            return view with
-            {
-                FrozenRows = 0, FrozenColumns = 0, FrozenSplit = false, PaneTopLeftCell = default,
-                ActivePane = SheetPane.TopLeft, TopRight = null, BottomLeft = null, BottomRight = null
-            };
+            return view.WithoutFreeze();
         return view with { FrozenRows = rows, FrozenColumns = columns, PaneTopLeftCell = new(rows, columns), FrozenSplit = false };
     }
 }

@@ -35,18 +35,24 @@ public sealed record WorksheetView
     public SheetSelection? Selection => ActivePane switch
     { SheetPane.TopRight => TopRight, SheetPane.BottomLeft => BottomLeft, SheetPane.BottomRight => BottomRight, _ => TopLeft };
     public CellPosition ActiveCell => Selection?.ActiveCell ?? default;
-    public WorksheetView WithActiveCell(CellPosition cell)
+    public WorksheetView WithoutFreeze() => this with
+    {
+        FrozenRows = 0, FrozenColumns = 0, FrozenSplit = false, PaneTopLeftCell = default,
+        ActivePane = SheetPane.TopLeft, TopLeft = Selection, TopRight = null, BottomLeft = null, BottomRight = null
+    };
+    public WorksheetView WithActiveCell(CellPosition cell, CellRectangle? range = null)
     {
         var right = FrozenColumns > 0 && cell.Column >= FrozenColumns;
         var bottom = FrozenRows > 0 && cell.Row >= FrozenRows;
         var pane = (right, bottom) switch { (true, true) => SheetPane.BottomRight, (true, false) => SheetPane.TopRight, (false, true) => SheetPane.BottomLeft, _ => SheetPane.TopLeft };
         var view = this with { ActivePane = pane };
+        var selection = range is { } area ? new SheetSelection(cell, area) : SheetSelection.At(cell);
         return pane switch
         {
-            SheetPane.TopRight => view with { TopRight = SheetSelection.At(cell) },
-            SheetPane.BottomLeft => view with { BottomLeft = SheetSelection.At(cell) },
-            SheetPane.BottomRight => view with { BottomRight = SheetSelection.At(cell) },
-            _ => view with { TopLeft = SheetSelection.At(cell) }
+            SheetPane.TopRight => view with { TopRight = selection },
+            SheetPane.BottomLeft => view with { BottomLeft = selection },
+            SheetPane.BottomRight => view with { BottomRight = selection },
+            _ => view with { TopLeft = selection }
         };
     }
     internal void Validate()

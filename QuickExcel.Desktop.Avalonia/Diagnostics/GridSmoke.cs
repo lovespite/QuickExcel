@@ -193,6 +193,18 @@ public sealed partial class MainWindow
             await History(false); _grid.Select(new(35, 0));
             await FreezeAsync(2, 2); Check(Document.Snapshot.Sheets[0].View.FrozenRows == 2 && Document.Snapshot.Sheets[0].View.FrozenColumns == 2, "Native freeze command persists both axes");
             _grid.ScrollTo(180, 100); Check(Document.Snapshot.Sheets[0].View.PaneTopLeftCell.Row >= 2, "Scroll captures persisted pane navigation");
+            var active = new CellPosition(7, 4);
+            var area = new GridRange(6, 3, 9, 5);
+            _grid.Select(active);
+            await ZoomAsync(125);
+            _grid.SelectRange(area, active);
+            await History(false);
+            await FreezeAsync(0, 0);
+            var unfrozen = Document.Snapshot.Sheets[0].View;
+            Check(!unfrozen.HasFreeze && unfrozen.TopLeft == new SheetSelection(active, Rectangle(area)) &&
+                _grid.Current == active && _grid.SelectionRanges.SequenceEqual([area]), "Unfreeze retains the active cell inside the selected rectangle");
+            await History(false);
+            Check(Document.Snapshot.Sheets[0].View.BottomRight == unfrozen.TopLeft, "Undo restores the selection to the frozen pane");
             await Capture("native-ribbon");
             await RunDataFeatureChecksAsync(Check);
             await RunFileObjectChecksAsync(directory, Check);

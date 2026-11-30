@@ -158,8 +158,13 @@ public sealed partial class MainWindow
     private async Task FreezeAsync(int rows, int columns)
     {
         if (!await CommitEditorsAsync()) return;
+        // Undo can restore an older worksheet view while the grid keeps its current selection.
+        if (rows == 0 && columns == 0 && Document.Snapshot.Sheets[SheetIndex].View.HasFreeze)
+            UpdateSelectionNavigation();
         var sheet = Document.Snapshot.Sheets[SheetIndex];
-        await ExecuteAsync(new SetSheetViewCommand(sheet.Id, sheet.View with { FrozenRows = rows, FrozenColumns = columns, PaneTopLeftCell = new(rows, columns) }));
+        var view = rows == 0 && columns == 0 ? sheet.View.WithoutFreeze()
+            : sheet.View with { FrozenRows = rows, FrozenColumns = columns, PaneTopLeftCell = new(rows, columns) };
+        await ExecuteAsync(new SetSheetViewCommand(sheet.Id, view));
     }
     private async Task ZoomDialogAsync()
     {

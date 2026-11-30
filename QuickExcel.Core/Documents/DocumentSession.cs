@@ -89,14 +89,16 @@ public sealed partial class DocumentSession : IDisposable
 
     /// <summary>Navigation is captured by the next save without input revisions, undo entries or recalculation.
     /// Freeze/zoom/visibility changes must use commands instead.</summary>
-    public void UpdateNavigation(SheetId sheetId, CellPosition cell, CellPosition? viewport = null)
+    public void UpdateNavigation(SheetId sheetId, CellPosition cell, CellPosition? viewport = null, CellRectangle? selection = null)
     {
         lock (_gate)
         {
             ThrowIfClosed(); WorkbookLimits.ValidatePosition(cell.Row, cell.Column);
             var sheet = _snapshot.GetSheet(sheetId);
             if (sheet.Visibility != SheetVisibility.Visible) throw new InvalidOperationException(MessageText.Get("不能激活隐藏工作表。"));
-            var view = sheet.View.ActiveCell == cell ? sheet.View : sheet.View.WithActiveCell(cell);
+            var view = sheet.View;
+            if (view.ActiveCell != cell || (selection.HasValue && view.Selection?.Range != selection))
+                view = view.WithActiveCell(cell, selection);
             if (viewport is { } first)
             {
                 WorkbookLimits.ValidatePosition(first.Row, first.Column);

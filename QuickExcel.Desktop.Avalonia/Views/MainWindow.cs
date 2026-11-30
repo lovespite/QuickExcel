@@ -82,7 +82,8 @@ public sealed partial class MainWindow : Window
         _grid.SelectionChanged += () =>
         {
             if (_synchronizing) return;
-            Document.Session.UpdateNavigation(Document.Snapshot.ActiveSheetId, _grid.Current); QueueCellEvent("selection.changed"); UpdateFormula(); UpdateTitle(); UpdateRibbon(); UpdateValidation(); QueueStatistics();
+            UpdateSelectionNavigation();
+            QueueCellEvent("selection.changed"); UpdateFormula(); UpdateTitle(); UpdateRibbon(); UpdateValidation(); QueueStatistics();
         };
         _formula.GotFocus += (_, _) => _formulaOwner ??= new(Document.Snapshot.ActiveSheetId, _grid.Current.Row, _grid.Current.Column);
         _formula.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty && !_synchronizing) { if (!_formulaDirty) QueueCellEvent("cell.edit"); _formulaDirty = true; } };
@@ -307,6 +308,14 @@ public sealed partial class MainWindow : Window
             if (item.Classes.Contains("workbook-mutation")) item.IsEnabled = _book.IsVisible && !Document.IsReadOnly;
             UpdateReadOnlyMenus(item);
         }
+    }
+    private void UpdateSelectionNavigation()
+    {
+        var cell = _grid.Current;
+        CellRectangle? range = _grid.SelectionRanges is [var area] ? Rectangle(area) : null;
+        if (range?.Contains(cell.Row, cell.Column) != true)
+            range = new(cell.Row, cell.Column, cell.Row, cell.Column);
+        Document.Session.UpdateNavigation(Document.Snapshot.ActiveSheetId, cell, selection: range);
     }
     private void Synchronize()
     {

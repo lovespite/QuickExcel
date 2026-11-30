@@ -86,8 +86,7 @@ public sealed class ShiftAxisCommand(SheetId sheetId, SheetAxis axis, int index,
             var nextView = axis == SheetAxis.Row ? view with { FrozenRows = nextBoundary, PaneTopLeftCell = view.PaneTopLeftCell with { Row = nextBoundary } }
                 : view with { FrozenColumns = nextBoundary, PaneTopLeftCell = view.PaneTopLeftCell with { Column = nextBoundary } };
             if (!nextView.HasFreeze)
-                nextView = nextView with { FrozenSplit = false, PaneTopLeftCell = default, ActivePane = SheetPane.TopLeft,
-                    TopLeft = view.Selection, TopRight = null, BottomLeft = null, BottomRight = null };
+                nextView = view.WithoutFreeze();
             else if (nextBoundary == 0)
             {
                 // Removing one frozen axis collapses its panes. Keep the active selection in its surviving pane.

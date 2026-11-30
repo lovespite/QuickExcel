@@ -83,6 +83,30 @@ public sealed class WorkbookViewTests : IDisposable
     }
 
     [Theory]
+    [InlineData(".xlsx")]
+    [InlineData(".xlsq")]
+    public void UnfreezeKeepsActivePaneSelectionThroughHistoryAndSave(string extension)
+    {
+        var source = Model();
+        var sheet = source.Sheets[1];
+        var path = PathFor("frozen" + extension);
+        _storage.Save(path, source);
+        var opened = _storage.Open(path);
+        var frozen = opened.Sheets[1];
+        using var session = new DocumentSession(opened);
+
+        session.Execute(new SetSheetViewCommand(frozen.Id, frozen.View.WithoutFreeze()));
+        var expected = new WorksheetView { Zoom = sheet.View.Zoom, NormalZoom = sheet.View.NormalZoom,
+            TopLeftCell = sheet.View.TopLeftCell, TopLeft = sheet.View.BottomRight };
+        Assert.Equal(expected, session.Snapshot.GetSheet(frozen.Id).View);
+        Assert.True(session.Undo());
+        Assert.Equal(frozen.View, session.Snapshot.GetSheet(frozen.Id).View);
+        Assert.True(session.Redo());
+        _storage.Save(path, session.Snapshot);
+        Assert.Equal(expected, _storage.Open(path).Sheets[1].View);
+    }
+
+    [Theory]
     [InlineData("split")]
     [InlineData("multiple")]
     [InlineData("out-of-range")]
