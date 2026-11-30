@@ -161,8 +161,45 @@ public sealed partial class MainWindow
         _grid.Cancel();
         check(_grid.HighlightedReferences.Count == 0 && Document.Snapshot.Revision == revision && Document.GetCellInput(0, owner.Row, owner.Column) == stored,
             "Cancelling in-cell editing clears draft outlines and preserves the stored formula and revision");
+        await CheckFormulaBarDragAfterCellChangeAsync(owner, stored, check);
         await History(false);
         await History(false);
+    }
+
+    private async Task CheckFormulaBarDragAfterCellChangeAsync(CellPosition owner, string stored, Action<bool, string> check)
+    {
+        _formula.Focus();
+        _formula.CaretIndex = stored.Length;
+        _grid.Select(new(owner.Row, owner.Column + 1));
+        check(_formula.Text == "", "Formula bar passes through an empty cell before reloading the formula");
+        _grid.Select(owner);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+        var presenter = _formula.GetVisualDescendants().OfType<TextPresenter>().Single();
+        var end = presenter.TextLayout.HitTestTextPosition(stored.Length);
+        var from = presenter.TranslatePoint(new Point(end.X + 24, end.Center.Y), this)!.Value;
+        var index = stored.Length - 2;
+        var character = presenter.TextLayout.HitTestTextPosition(index);
+        var to = presenter.TranslatePoint(new Point(character.X, character.Center.Y), this)!.Value;
+        var source = (InputElement)this.InputHitTest(from)!;
+        using var pointer = new Pointer(127, PointerType.Mouse, true);
+        pointer.Capture(source);
+        // Routed events bypass the platform mouse device's focus handoff.
+        _formula.Focus(NavigationMethod.Pointer);
+        source.RaiseEvent(new PointerPressedEventArgs(source, pointer, this, from, 1,
+            new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
+        check(_formula.IsKeyboardFocusWithin && presenter.CaretIndex == stored.Length && _formula.CaretIndex == stored.Length,
+            $"Pressing the blank area after the formula places both carets at the end (source={source.GetType().Name}, focus={_formula.IsKeyboardFocusWithin}, display={presenter.CaretIndex}, edit={_formula.CaretIndex}, end={stored.Length})");
+        var captured = (InputElement)pointer.Captured!;
+        captured.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, captured, pointer, this, to, 2,
+            new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other), KeyModifiers.None));
+        captured.RaiseEvent(new PointerReleasedEventArgs(captured, pointer, this, to, 3,
+            new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+        check(presenter.SelectionStart == stored.Length && presenter.SelectionEnd == index && _formula.SelectedText == stored[index..],
+            "Dragging left highlights the same two trailing characters selected for editing");
+        _formula.RaiseEvent(new TextInputEventArgs { RoutedEvent = TextInputEvent, Text = "1" });
+        check(_formula.Text == stored[..index] + "1", "Typing replaces the highlighted formula suffix");
+        _formula.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Escape });
     }
 
     private void CheckFormulaTextColors(TextBox editor, SKBitmap pixels, Action<bool, string> check, string source)

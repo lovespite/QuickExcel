@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls.Presenters;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
@@ -11,6 +12,19 @@ public sealed class FormulaTextPresenter : TextPresenter
 {
     private IReadOnlyList<FormulaReferenceSpan> _spans = [];
     private string? _markedText;
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == TextProperty)
+        {
+            // The TextBox can send positions before its replacement text reaches this presenter.
+            // Reapply the bound positions against the new text length.
+            CoerceValue(CaretIndexProperty);
+            CoerceValue(SelectionStartProperty);
+            CoerceValue(SelectionEndProperty);
+        }
+    }
 
     internal void SetReferences(string? text, IReadOnlyList<FormulaReferenceSpan> spans)
     {
