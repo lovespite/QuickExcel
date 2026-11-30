@@ -406,6 +406,85 @@ public sealed partial class TypedStorageTests : IDisposable
         Assert.ThrowsAny<InvalidDataException>(() => _storage.Open(path));
     }
 
+    [Fact]
+    public void OmittedWorksheetReferencesPreserveSparsePositionsAndRowMetadata()
+    {
+        var path = PathFor("implicit.xlsx");
+        File.WriteAllBytes(path, WorkbookPackageFixture.Xlsx("""
+            <row><c><v>1</v></c><c><v>2</v></c></row>
+            <row/>
+            <row hidden="1"><c><v>3</v></c></row>
+            <row ht="30"><c><v>4</v></c><c r="D7"><v>5</v></c><c><v>6</v></c></row>
+            <row r="12"/>
+            <row><c r="C13"><v>7</v></c></row>
+            """));
+        var workbook = _storage.Open(path);
+        Assert.Empty(workbook.FileState!.CompatibilityIssues);
+        Verify(Assert.Single(workbook.Sheets));
+        Assert.Equal(1, workbook.Sheets[0].GetCell(0, 0)!.Value.NumberValue);
+
+        using var session = new DocumentSession(workbook);
+        session.Execute(new SetCellsCommand([new(new(workbook.Sheets[0].Id, 0, 0), CellContent.FromLiteral(CellValue.FromNumber(8)))]));
+        _storage.Save(path, session.Snapshot);
+        var saved = Assert.Single(_storage.Open(path).Sheets);
+        Verify(saved);
+        Assert.Equal(8, saved.GetCell(0, 0)!.Value.NumberValue);
+
+        static void Verify(WorksheetSnapshot sheet)
+        {
+            Assert.Equal(7, sheet.Cells.Count);
+            Assert.Equal(2, sheet.GetCell(0, 1)!.Value.NumberValue);
+            Assert.Equal(3, sheet.GetCell(2, 0)!.Value.NumberValue);
+            Assert.True(sheet.Rows[2].Hidden);
+            Assert.Equal(40, sheet.Rows[6].Height);
+            Assert.Equal(4, sheet.GetCell(6, 0)!.Value.NumberValue);
+            Assert.Equal(5, sheet.GetCell(6, 3)!.Value.NumberValue);
+            Assert.Equal(6, sheet.GetCell(6, 4)!.Value.NumberValue);
+            Assert.Equal(7, sheet.GetCell(12, 2)!.Value.NumberValue);
+        }
+    }
+
+    [Fact]
+    public void SharedFormulaMasterAndFollowerCanBothOmitWorksheetReferences()
+    {
+        var path = PathFor("implicit-shared.xlsx");
+        File.WriteAllBytes(path, WorkbookPackageFixture.Xlsx("""
+            <row r="9"/>
+            <row><c/><c><f t="shared" si="0"/><v>1</v></c></row>
+            <row><c/><c><f t="shared" si="0" ref="B10:B11">A11+1</f><v>2</v></c></row>
+            """));
+        var sheet = Assert.Single(_storage.Open(path).Sheets);
+        Assert.Equal("=A10+1", sheet.GetCell(9, 1)!.Content.FormulaText);
+        Assert.Equal("=A11+1", sheet.GetCell(10, 1)!.Content.FormulaText);
+    }
+
+    [Theory]
+    [InlineData("<row/><row r='1'/>")]
+    [InlineData("<row r=''/>")]
+    [InlineData("<row r='0'/>")]
+    [InlineData("<row r='invalid'/>")]
+    [InlineData("<row><c r=''/></row>")]
+    [InlineData("<row><c r='C7'/><c r='D8'/></row>")]
+    [InlineData("<row r='2'><c r='A3'/></row>")]
+    [InlineData("<row><c r='B1'/><c/><c r='C1'/></row>")]
+    public void AmbiguousOrInvalidWorksheetReferencesAreRejected(string rows)
+    {
+        var path = PathFor("invalid-references.xlsx");
+        File.WriteAllBytes(path, WorkbookPackageFixture.Xlsx(rows));
+        Assert.Throws<InvalidDataException>(() => _storage.Open(path));
+    }
+
+    [Fact]
+    public void ImplicitWorksheetReferencesRespectRowAndColumnLimits()
+    {
+        var path = PathFor("limit.xlsx");
+        File.WriteAllBytes(path, WorkbookPackageFixture.Xlsx($"<row r='{WorkbookLimits.MaxRows}'/><row/>"));
+        Assert.Throws<InvalidDataException>(() => _storage.Open(path));
+        var lastColumn = QuickExcel.Storage.TypedWorkbookXml.Reference(new(0, WorkbookLimits.MaxColumns - 1));
+        File.WriteAllBytes(path, WorkbookPackageFixture.Xlsx($"<row><c r='{lastColumn}'/><c/></row>"));
+        Assert.Throws<InvalidDataException>(() => _storage.Open(path));
+    }
+
     [Theory]
     [InlineData("dtd")]
     [InlineData("deep")]

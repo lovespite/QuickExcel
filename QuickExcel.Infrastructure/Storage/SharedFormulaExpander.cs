@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
-using static QuickExcel.Storage.PackageIO;
 using static QuickExcel.Storage.TypedWorkbookXml;
 using static QuickExcel.Storage.TypedStyles;
 
@@ -13,20 +12,14 @@ internal sealed class SharedFormulaExpander
     private readonly Dictionary<int, Master> _masters = [];
     private static readonly Regex ReferencePattern = new(@"(?<![A-Za-z0-9_.])(\$?)([A-Z]{1,3})(\$?)([1-9][0-9]{0,6})(?![A-Za-z0-9_.(])", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
-    public SharedFormulaExpander(XElement sheet)
+    public void AddMaster(XElement formula, QuickExcel.Domain.CellPosition position)
     {
-        foreach (var cell in sheet.Element(Main + "sheetData")?.Elements(Main + "row").SelectMany(r => r.Elements(Main + "c")) ?? [])
-        {
-            var formula = cell.Element(Main + "f");
-            if ((string?)formula?.Attribute("t") != "shared" || formula.Value.Length == 0) continue;
-            var position = Position(XlsxPackage.Attr(cell, "r"));
-            var range = XlsxPackage.Attr(formula, "ref").Split(':');
-            if (range.Length is < 1 or > 2) throw new InvalidDataException("共享公式范围无效。");
-            var start = Position(range[0]); var end = Position(range[^1]);
-            if (start.Row > position.Row || start.Column > position.Column || end.Row < position.Row || end.Column < position.Column ||
-                !_masters.TryAdd(Int(XlsxPackage.Attr(formula, "si"), int.MaxValue), new(formula.Value, position, start, end)))
-                throw new InvalidDataException("共享公式主单元格或编号无效。");
-        }
+        var range = XlsxPackage.Attr(formula, "ref").Split(':');
+        if (range.Length is < 1 or > 2) throw new InvalidDataException("共享公式范围无效。");
+        var start = Position(range[0]); var end = Position(range[^1]);
+        if (start.Row > position.Row || start.Column > position.Column || end.Row < position.Row || end.Column < position.Column ||
+            !_masters.TryAdd(Int(XlsxPackage.Attr(formula, "si"), int.MaxValue), new(formula.Value, position, start, end)))
+            throw new InvalidDataException("共享公式主单元格或编号无效。");
     }
 
     public string Expand(XElement formula, QuickExcel.Domain.CellPosition position)

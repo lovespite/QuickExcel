@@ -95,14 +95,13 @@ internal static class TypedWorkbookXml
             if (sheet.Name != Main + "worksheet") throw new InvalidDataException("无效工作表部件。");
             if (sheet.Elements(Main + "sheetFormatPr").Count() > 1) throw new InvalidDataException("工作表默认格式重复。");
             package.Shape(XlsxConditionalFormatting.Shape(XlsxFiltering.Shape(sheet)), "autoFilter sortState tableParts dataValidations conditionalFormatting dimension sheetPr sheetViews sheetFormatPr cols sheetData sheetProtection mergeCells hyperlinks printOptions pageMargins pageSetup headerFooter rowBreaks colBreaks drawing legacyDrawing", "", path);
-            var sharedFormulas = new SharedFormulaExpander(sheet);
+            var sharedFormulas = ReadSheetReferences(sheet, path, package, budget, ref cellCount);
             var dynamicRanges = new Dictionary<CellPosition, CellRectangle>();
             var cells = new Dictionary<CellPosition, CellSnapshot>();
             var cachedCells = new HashSet<CellPosition>();
             var firstPreserved = preservedFormulas.Count;
             var rows = new Dictionary<int, RowMetadata>();
             var columns = new Dictionary<int, ColumnMetadata>();
-            var seenRows = new HashSet<int>();
             foreach (var column in sheet.Element(Main + "cols")?.Elements(Main + "col") ?? [])
             {
                 package.SetReadContext(path, "columns:" + (string?)column.Attribute("min") + ":" + (string?)column.Attribute("max"), "worksheet/column");
@@ -121,25 +120,23 @@ internal static class TypedWorkbookXml
             }
             foreach (var row in sheet.Element(Main + "sheetData")?.Elements(Main + "row") ?? [])
             {
-                package.SetReadContext(path, "row:" + (string?)row.Attribute("r"), "worksheet/row");
-                budget.Parse(128);
-                var rowIndex = Int(Attr(row, "r"), WorkbookLimits.MaxRows) - 1;
-                if (rowIndex < 0 || !seenRows.Add(rowIndex)) throw new InvalidDataException("工作表行重复或无效。");
+                var rowAddress = Attr(row, "r");
+                package.SetReadContext(path, "row:" + rowAddress, "worksheet/row");
+                budget.Check();
+                var rowIndex = Int(rowAddress, WorkbookLimits.MaxRows) - 1;
                 package.Shape(row, "c", "r ht hidden s customHeight customFormat spans outlineLevel collapsed", path);
                 var rowMetadata = new RowMetadata(OptionalDouble(row.Attribute("ht")) / 0.75, Bool((string?)row.Attribute("hidden")),
                     Style(row, "s", styles.Count), Bool((string?)row.Attribute("customFormat")))
                 { OutlineLevel = Int((string?)row.Attribute("outlineLevel") ?? "0", 7), Collapsed = Bool((string?)row.Attribute("collapsed")), Descent = XlsxOfficeMetadata.Descent(row) };
                 if (rowMetadata != new RowMetadata() || row.Attribute("s") is not null || row.Attribute("customFormat") is not null) rows.Add(rowIndex, rowMetadata);
                 if (rowMetadata.ApplyStyle) package.RegisterSharedUsage(stylesPart, "cellXfs[" + rowMetadata.StyleId + "]", path, "row:" + (rowIndex + 1));
-                var nextColumn = 0;
                 foreach (var element in row.Elements(Main + "c"))
                 {
-                    package.SetReadContext(path, (string?)element.Attribute("r") ?? Reference(new(rowIndex, nextColumn)), "worksheet/cell");
-                    budget.Parse(320);
-                    if (++cellCount > WorkbookLimits.MaxCells) throw new InvalidDataException("单元格累计数量超过限制。");
-                    var position = element.Attribute("r") is { } address ? Position(address.Value) : new CellPosition(rowIndex, nextColumn);
-                    if (position.Row != rowIndex || position.Column >= WorkbookLimits.MaxColumns) throw new InvalidDataException("单元格地址与所在行不一致。");
-                    nextColumn = position.Column + 1;
+                    var address = Attr(element, "r");
+                    package.SetReadContext(path, address, "worksheet/cell");
+                    budget.Check();
+                    var position = Position(address);
+                    if (position.Row != rowIndex) throw new InvalidDataException("单元格地址与所在行不一致。");
                     package.Shape(element, "f v is extLst", "r s t vm cm", path);
                     var cellMetadata = Int((string?)element.Attribute("cm") ?? "0", WorkbookLimits.MaxCells);
                     if (cellMetadata > 0 && (string?)element.Element(Main + "f")?.Attribute("t") != "array")
@@ -663,6 +660,56 @@ internal static class TypedWorkbookXml
     }
     public static XElement Relationship(string id, string type, string target) => new(PackageRel + "Relationship",
         new XAttribute("Id", id), new XAttribute("Type", Rel.NamespaceName + "/" + type), new XAttribute("Target", target));
+
+    // Resolve omitted attributes in the in-memory XML so shared formula masters (including
+    // those following their dependents), cell values and compatibility diagnostics agree.
+    private static SharedFormulaExpander ReadSheetReferences(XElement sheet, string path, XlsxPackage package, FileReadBudget budget, ref long cellCount)
+    {
+        var sharedFormulas = new SharedFormulaExpander();
+        var seenRows = new HashSet<int>();
+        var nextRow = 0;
+        foreach (var row in sheet.Element(Main + "sheetData")?.Elements(Main + "row") ?? [])
+        {
+            var rowAddress = row.Attribute("r");
+            package.SetReadContext(path, "row:" + (rowAddress?.Value ?? (nextRow + 1).ToString(CultureInfo.InvariantCulture)), "worksheet/row");
+            budget.Parse(128);
+            int rowIndex;
+            if (rowAddress is not null) rowIndex = Int(rowAddress.Value, WorkbookLimits.MaxRows) - 1;
+            else
+            {
+                var anchor = row.Elements(Main + "c").Attributes("r").FirstOrDefault();
+                rowIndex = anchor is null ? nextRow : Position(anchor.Value).Row;
+                budget.Parse(128); // Same charge as an XML attribute read from the package.
+                row.SetAttributeValue("r", rowIndex + 1);
+                package.SetReadContext(path, "row:" + (rowIndex + 1), "worksheet/row");
+            }
+            if (rowIndex < 0 || rowIndex >= WorkbookLimits.MaxRows || !seenRows.Add(rowIndex))
+                throw new InvalidDataException("工作表行重复或无效。");
+            nextRow = rowIndex + 1;
+
+            string? previousAddress = null;
+            foreach (var cell in row.Elements(Main + "c"))
+            {
+                var address = (string?)cell.Attribute("r");
+                budget.Parse(320);
+                if (++cellCount > WorkbookLimits.MaxCells) throw new InvalidDataException("单元格累计数量超过限制。");
+                if (address is null)
+                {
+                    var column = previousAddress is null ? 0 : Position(previousAddress).Column + 1;
+                    if (column >= WorkbookLimits.MaxColumns) throw new InvalidDataException("列地址超过限制。");
+                    budget.Parse(128);
+                    address = Reference(new(rowIndex, column));
+                    cell.SetAttributeValue("r", address);
+                }
+                package.SetReadContext(path, address, "worksheet/cell");
+                if (cell.Element(Main + "f") is { } formula && (string?)formula.Attribute("t") == "shared" && formula.Value.Length > 0)
+                    sharedFormulas.AddMaster(formula, Position(address));
+                previousAddress = address;
+            }
+        }
+        return sharedFormulas;
+    }
+
     public static CellPosition Position(string reference)
     {
         var index = 0; var column = 0;
