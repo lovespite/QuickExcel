@@ -18,6 +18,7 @@ public sealed partial class MainWindow
     private FormulaCompletion? _completion;
     private CompositionTextBox? _assistEditor;
     private CompositionTextBox? _referenceEditor;
+    private (WorkbookSnapshot Snapshot, CellAddress Owner, string Text, bool ColorBar, bool ColorCell)? _markedFormula;
     private bool _changingDraft;
     private sealed record FormulaGesture(CompositionTextBox Editor, string Original, FormulaTextEdit Slot);
     private FormulaGesture? _formulaGesture;
@@ -37,7 +38,10 @@ public sealed partial class MainWindow
                     UpdateFormulaHelp(editor);
             };
             editor.GotFocus += (_, _) => { _referenceEditor = editor; UpdateFormulaHelp(editor); };
-            editor.LostFocus += (_, _) => { if (_formulaGesture is null) CloseFormulaHelp(); };
+            editor.LostFocus += (_, _) =>
+            {
+                if (_formulaGesture is null) { CloseFormulaHelp(); ClearFormulaReferences(); }
+            };
             editor.CompositionChanged += () => UpdateFormulaHelp(editor);
         }
         _formulaSuggestions.PointerPressed += (_, e) =>
@@ -68,8 +72,9 @@ public sealed partial class MainWindow
             if (e.Key == Key.F4)
             {
                 var start = Math.Min(editor.SelectionStart, editor.SelectionEnd);
-                if (FormulaEditing.ToggleReference(editor.Text!, start, Math.Abs(editor.SelectionEnd - editor.SelectionStart)) is { } change)
-                    ReplaceDraft(editor, change, true);
+                var length = Math.Abs(editor.SelectionEnd - editor.SelectionStart);
+                if (FormulaEditing.ToggleReference(editor.Text!, start, length) is { } change)
+                    ReplaceDraft(editor, change, length > 0);
                 e.Handled = true;
             }
             else if (_formulaHelp.IsOpen && _assistEditor == editor)
@@ -81,21 +86,57 @@ public sealed partial class MainWindow
             }
         }, RoutingStrategies.Tunnel);
         _grid.ReferenceRequested = PickFormulaReference;
+        _grid.DraftStarted += () => UpdateFormulaHelp(_grid.CellEditor);
         _grid.ReferenceGestureEnded += () =>
         {
             if (_formulaGesture is not { } gesture) return;
             _formulaGesture = null; gesture.Editor.Focus(); UpdateFormulaHelp(gesture.Editor);
         };
-        Deactivated += (_, _) => CloseFormulaHelp(); Closed += (_, _) => _formulaHelp.IsOpen = false;
+        Activated += (_, _) => RefreshFocusedFormulaReferences();
+        Deactivated += (_, _) => { CloseFormulaHelp(); ClearFormulaReferences(); };
+        Closed += (_, _) => _formulaHelp.IsOpen = false;
     }
     private void CloseFormulaHelp() { _formulaHelp.IsOpen = false; _completion = null; _assistEditor = null; }
+    private void ClearFormulaReferences()
+    {
+        _markedFormula = null;
+        _grid.HighlightReferences([]);
+        _formula.SetFormulaReferenceSpans([]);
+        _grid.CellEditor.SetFormulaReferenceSpans([]);
+    }
+    private void RefreshFocusedFormulaReferences()
+    {
+        if (_formula.IsKeyboardFocusWithin) UpdateFormulaReferences(_formula);
+        else if (_grid.CellEditor.IsKeyboardFocusWithin) UpdateFormulaReferences(_grid.CellEditor);
+    }
+    private void UpdateFormulaReferences(CompositionTextBox editor)
+    {
+        if (editor.IsComposing || editor.Text is not { } text || !text.StartsWith('=') ||
+            (editor == _grid.CellEditor && !_grid.IsEditing))
+        {
+            ClearFormulaReferences();
+            return;
+        }
+        var snapshot = Document.Snapshot;
+        var owner = editor == _formula && _formulaOwner is { } address ? address :
+            new CellAddress(snapshot.ActiveSheetId, _grid.Current.Row, _grid.Current.Column);
+        var colorCell = editor == _grid.CellEditor;
+        var colorBar = editor == _formula || (!_formulaDirty && _formula.Text == text);
+        var state = (snapshot, owner, text, colorBar, colorCell);
+        if (_markedFormula == state) return;
+        var references = FormulaEditing.ReferenceMap(text, snapshot, owner.SheetId, new(owner.Row, owner.Column));
+        _grid.HighlightReferences(references.Ranges);
+        _formula.SetFormulaReferenceSpans(colorBar ? references.Spans : []);
+        _grid.CellEditor.SetFormulaReferenceSpans(colorCell ? references.Spans : []);
+        _markedFormula = state;
+    }
     private void UpdateFormulaHelp(CompositionTextBox editor)
     {
         if (_changingDraft || _formulaGesture is not null || _synchronizing) return;
-        if (!editor.IsKeyboardFocusWithin || !IsFormulaDraft(editor)) { if (_assistEditor == editor) CloseFormulaHelp(); return; }
+        if (!editor.IsKeyboardFocusWithin) return;
+        UpdateFormulaReferences(editor);
+        if (!IsFormulaDraft(editor)) { if (_assistEditor == editor) CloseFormulaHelp(); return; }
         _assistEditor = editor;
-        var reference = FormulaEditing.ReferenceAt(editor.Text!, editor.CaretIndex);
-        _grid.HighlightReference(reference?.Sheet is null || reference.Sheet.Equals(Document.Snapshot.Sheets[SheetIndex].Name, StringComparison.OrdinalIgnoreCase) ? reference?.Range : null);
         _completion = editor.SelectionStart == editor.SelectionEnd ? FormulaEditing.Complete(editor.Text!, editor.CaretIndex) : null;
         _formulaSuggestions.ItemsSource = _completion?.Names; _formulaSuggestions.SelectedIndex = _completion is null ? -1 : 0;
         _formulaSuggestions.IsVisible = _completion is not null;
@@ -141,11 +182,11 @@ public sealed partial class MainWindow
         try
         {
             gesture.Editor.Text = gesture.Original.Remove(gesture.Slot.Start, gesture.Slot.Length).Insert(gesture.Slot.Start, text);
-            gesture.Editor.CaretIndex = gesture.Slot.Start + text.Length;
-            gesture.Editor.SelectionStart = gesture.Slot.Start; gesture.Editor.SelectionEnd = gesture.Editor.CaretIndex;
+            var end = gesture.Slot.Start + text.Length;
+            gesture.Editor.CaretIndex = gesture.Editor.SelectionStart = gesture.Editor.SelectionEnd = end;
         }
         finally { _changingDraft = false; }
-        _grid.HighlightReference(range); return true;
+        UpdateFormulaReferences(gesture.Editor); return true;
     }
     private void BeginAutoSum()
     {

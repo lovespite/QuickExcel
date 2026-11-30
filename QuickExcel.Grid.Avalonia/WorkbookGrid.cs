@@ -37,7 +37,7 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
     private readonly GridRangeSelection _selection = new();
     private bool _settingText, _editing, _scrolling, _dragging, _disposed;
     private double _zoom = 1;
-    public CompositionTextBox CellEditor { get; } = new() { AcceptsReturn = true, NewLine = "\n", Padding = new(2, 0), MinHeight = 0, MinWidth = 0,
+    public FormulaTextBox CellEditor { get; } = new() { AcceptsReturn = true, NewLine = "\n", Padding = new(2, 0), MinHeight = 0, MinWidth = 0,
         BorderThickness = new(1), BorderBrush = Brushes.Teal, Background = Brushes.White, Opacity = 0, IsHitTestVisible = false };
     public Func<int, CellPosition, string, bool>? CommitCell { get; set; }
     public Func<int, CellPosition, string, Task<bool>>? CommitCellAsync { get; set; }
@@ -95,8 +95,8 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
             Scroll(_columns.Offset - (e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? e.Delta.Y : e.Delta.X) * 60, _rows.Offset - (e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 0 : e.Delta.Y) * 60);
             e.Handled = true;
         };
-        CellEditor.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty && !_settingText) { if (!_editing) DraftStarted?.Invoke(); _editing = true; CellEditor.Opacity = 1; CellEditor.IsHitTestVisible = true; } };
-        CellEditor.CompositionChanged += () => { if (IsComposing) { if (!_editing) DraftStarted?.Invoke(); _editing = true; CellEditor.Opacity = 1; CellEditor.IsHitTestVisible = true; } };
+        CellEditor.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty && !_settingText) StartDraft(); };
+        CellEditor.CompositionChanged += () => { if (IsComposing) StartDraft(); };
         AddHandler(KeyDownEvent, HandleKey, RoutingStrategies.Tunnel);
         DetachedFromVisualTree += (_, _) => { CancelGesture(); ReleaseRendering(); };
     }
@@ -105,6 +105,7 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
     {
         IsReadOnly = readOnly;
         SetFormulaAuditArrows(null);
+        HighlightReferences([]);
         ClearDrawingObjectSelection();
         Cancel(); ReleaseRendering(); _snapshot = snapshot; _sheetIndex = sheetIndex; _zoom = Sheet.View.Zoom / 100d;
         BindScrollExtent(sessionId);
@@ -225,8 +226,15 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
     {
         if (_selectedObject is not null) return false;
         if (_snapshot is null || IsComposing || IsCommitPending || IsCellReadOnly(_current)) return false;
-        if (!_editing) DraftStarted?.Invoke();
-        _editing = true; _draftOwner = _current; CellEditor.Opacity = 1; CellEditor.IsHitTestVisible = true; CellEditor.Focus(); CellEditor.CaretIndex = CellEditor.Text?.Length ?? 0; return true;
+        StartDraft();
+        CellEditor.Focus(); CellEditor.CaretIndex = CellEditor.Text?.Length ?? 0; return true;
+    }
+    private void StartDraft()
+    {
+        if (_editing) return;
+        _draftOwner = _current; _editing = true;
+        CellEditor.Opacity = 1; CellEditor.IsHitTestVisible = true;
+        DraftStarted?.Invoke();
     }
     private void PrepareEditor(bool focus)
     {

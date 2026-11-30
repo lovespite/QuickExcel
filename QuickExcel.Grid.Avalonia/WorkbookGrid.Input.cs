@@ -20,7 +20,7 @@ public sealed partial class WorkbookGrid
     private int _resizeIndex;
     private double _resizeStart, _resizeOriginal, _resizePixels;
     private long _gestureRevision;
-    private GridCellRange? _fillSource, _fillPreview, _referenceRange;
+    private GridCellRange? _fillSource, _fillPreview;
     public event Action<SheetAxis, int, double, long>? DimensionChanged;
     public event Action<SheetAxis, int>? AutoFitRequested;
     public event Action<GridRange, GridRange, long, CellFillMode>? FillRequested;
@@ -42,8 +42,6 @@ public sealed partial class WorkbookGrid
     public void ScrollTo(double x, double y) { if (Commit()) Scroll(x, y); }
     public Rect? GetCellBounds(CellPosition position) => CellBounds(position);
     public CellPosition? HitTestCell(Point point) => Hit(point);
-    public void HighlightReference(GridRange? range)
-    { _referenceRange = range is { } r ? new(r.Top, r.Left, r.Bottom, r.Right) : null; _overlay.InvalidateVisual(); }
     public void SelectRanges(IEnumerable<GridRange> ranges, CellPosition current)
     {
         var captured = ranges.Take(65).ToArray();
@@ -171,7 +169,7 @@ public sealed partial class WorkbookGrid
     {
         if (_referenceGesture)
         {
-            var reference = GridRange.Between(_referenceAnchor, cell); ReferenceRequested?.Invoke(reference); HighlightReference(reference);
+            var reference = GridRange.Between(_referenceAnchor, cell); ReferenceRequested?.Invoke(reference);
             _scrollExtent.Include(reference.Bottom, reference.Right); UpdateScrollbars(); return;
         }
         if (_fillSource is { } source)

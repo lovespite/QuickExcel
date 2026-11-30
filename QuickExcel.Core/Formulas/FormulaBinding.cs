@@ -33,7 +33,7 @@ public static class FormulaBinding
     }
 
     /// <summary>Unqualified names in a name definition bind globally; cell expressions prefer their local scope.</summary>
-    internal static DefinedName? ResolveName(WorkbookSnapshot snapshot, SheetId context, NameNode name, bool inDefinition = false)
+    public static DefinedName? ResolveName(WorkbookSnapshot snapshot, SheetId context, NameNode name, bool inDefinition = false)
     {
         var sheet = name.Sheet is null ? snapshot.GetSheet(context) : snapshot.Sheets.FirstOrDefault(s => s.Name.Equals(name.Sheet, StringComparison.OrdinalIgnoreCase));
         if (sheet is null) return null;

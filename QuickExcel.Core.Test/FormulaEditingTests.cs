@@ -112,6 +112,61 @@ public class FormulaEditingTests
         Assert.Equal(0, whole.Range.Left); Assert.Equal(0, whole.Range.Right);
         Assert.Null(FormulaEditing.ReferenceAt("=A99999999999", 5));
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DraftMarksAllDistinctLocalReferencesIncludingWholeColumns(bool complete)
+    {
+        var sheet = new WorksheetSnapshot(SheetId.New(), "O'Brien");
+        var book = M3CalculationTests.Book(sheet, new WorksheetSnapshot(SheetId.New(), "123"));
+        var text = "=SUM(A1,'o''BRIEN'!$A$1, B2 : $C$4,123!D5,$F:$G,\"H8,I9\",LOG10(100),1E+10";
+        if (complete) text += ")";
+        var map = FormulaEditing.ReferenceMap(text, book, sheet.Id, new(1, 1));
+        Assert.Equal(new FormulaReferenceMark[] { new(new(0, 0, 0, 0), 0), new(new(1, 1, 3, 2), 1),
+            new(new(0, 5, WorkbookLimits.MaxRows - 1, 6), 3) }, map.Ranges);
+        Assert.Equal(new[] { ("A1", 0), ("'o''BRIEN'!$A$1", 0), ("B2 : $C$4", 1), ("123!D5", 2), ("$F:$G", 3) },
+            map.Spans.Select(s => (text.Substring(s.Start, s.Length), s.ColorIndex)));
+    }
+
+    [Theory]
+    [InlineData("=SUM(Sales[Qty],[@Amount],Revenue,Unknown[A1],D4)")]
+    [InlineData("=SUM(Sales[Qty],[@Amount],Revenue,Unknown[A1],D4,")]
+    public void NameAndStructuredReferencesResolveInTheDraftOwnersContext(string text)
+    {
+        var book = StructuredReferenceTests.Fixture().WithDefinedNames([new("Revenue", "=Data!$F$1")]);
+        var map = FormulaEditing.ReferenceMap(text, book, book.Sheets[0].Id, new(2, 0));
+        Assert.Equal(new FormulaReferenceMark[] { new(new(1, 0, 2, 0), 0), new(new(2, 2, 2, 2), 1),
+            new(new(0, 5, 0, 5), 2), new(new(3, 3, 3, 3), 3) }, map.Ranges);
+        Assert.Equal(new[] { ("Sales[Qty]", 0), ("[@Amount]", 1), ("Revenue", 2), ("D4", 3) },
+            map.Spans.Select(s => (text.Substring(s.Start, s.Length), s.ColorIndex)));
+    }
+
+    [Theory]
+    [InlineData("plain A1")]
+    [InlineData("=A99999999999")]
+    [InlineData("=LOG10(2)+1E10+\"A1\"")]
+    [InlineData("=SUM([Book]Data!A1,'[Book]Data'!B2,\"C3")]
+    public void InvalidExternalAndQuotedAddressesAreNeverLocalRanges(string text)
+    {
+        var sheet = new WorksheetSnapshot(SheetId.New(), "Data");
+        var map = FormulaEditing.ReferenceMap(text, M3CalculationTests.Book(sheet), sheet.Id, new(0, 0));
+        Assert.Empty(map.Ranges);
+        Assert.Empty(map.Spans);
+    }
+
+    [Fact]
+    public void AddressSpansRetainUtf16OffsetsAndIgnoreShadowedLetNames()
+    {
+        var book = StructuredReferenceTests.Fixture().WithDefinedNames([new("Revenue", "=Data!$F$1")]);
+        const string text = "=\"📎A1\" & LET(Revenue,B2, Revenue) & (Revenue) & F1# & Data!$F$1";
+        var map = FormulaEditing.ReferenceMap(text, book, book.Sheets[0].Id, new(0, 0));
+        Assert.Equal(new FormulaReferenceMark[] { new(new(1, 1, 1, 1), 0), new(new(0, 5, 0, 5), 1) }, map.Ranges);
+        Assert.Equal(new FormulaReferenceSpan[] { new(text.IndexOf("B2", StringComparison.Ordinal), 2, 0),
+            new(text.LastIndexOf("Revenue", StringComparison.Ordinal), 7, 1),
+            new(text.IndexOf("F1#", StringComparison.Ordinal), 2, 1),
+            new(text.IndexOf("Data!", StringComparison.Ordinal), 9, 1) }, map.Spans);
+    }
     [Fact]
     public void NavigationFollowsContentBlocksAndSkipsHiddenCells()
     {

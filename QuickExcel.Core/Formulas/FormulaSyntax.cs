@@ -34,6 +34,20 @@ public static class FormulaSyntax
         return new Parser(formula).Parse();
     }
 
+    /// <summary>Visits address, name and table operands with their UTF-16 positions, respecting LET scope.</summary>
+    public static IEnumerable<(FormulaNode Node, int Start, int Length)> ReferenceOperands(string formula)
+    {
+        if (formula.Length > 8192) throw new FormatException("公式最多支持 8192 个字符。");
+        var spans = new Dictionary<FormulaNode, (int Start, int End)>(ReferenceEqualityComparer.Instance);
+        var root = new Parser(formula, spans).Parse();
+        foreach (var node in Walk(root))
+        {
+            if (!spans.TryGetValue(node, out var span)) continue;
+            while (span.End > span.Start && char.IsWhiteSpace(formula[span.End - 1])) span.End--;
+            yield return (node, span.Start, span.End - span.Start);
+        }
+    }
+
     public static IEnumerable<FormulaNode> Walk(FormulaNode root)
     {
         var stack = new Stack<(FormulaNode Node, HashSet<string>? Locals)>();
@@ -195,17 +209,22 @@ public static class FormulaSyntax
     private sealed class Parser
     {
         private readonly List<Token> _tokens = [];
+        private readonly List<int>? _tokenStarts;
+        private readonly Dictionary<FormulaNode, (int Start, int End)>? _referenceSpans;
         private int _index;
         private int _nodes;
         private Token Current => _tokens[_index];
         private Token Take() => _tokens[_index++];
-        public Parser(string input)
+        public Parser(string input, Dictionary<FormulaNode, (int Start, int End)>? referenceSpans = null)
         {
+            _referenceSpans = referenceSpans;
+            if (referenceSpans is not null) _tokenStarts = [];
             var pos = input.StartsWith('=') ? 1 : 0;
             while (pos < input.Length)
             {
                 var ch = input[pos];
                 if (char.IsWhiteSpace(ch)) { pos++; continue; }
+                _tokenStarts?.Add(pos);
                 if (ch == '[') { _tokens.Add(new("table", StructuredReferences.Token(input, ref pos))); continue; }
                 if (ch is '"' or '\'')
                 {
@@ -251,6 +270,7 @@ public static class FormulaSyntax
                 _tokens.Add(new(op, op));
             }
             _tokens.Add(new("end", ""));
+            _tokenStarts?.Add(input.Length);
         }
 
         public FormulaNode Parse()
@@ -275,6 +295,7 @@ public static class FormulaSyntax
         private FormulaNode Expression(int precedence, int depth)
         {
             if (depth > 128 || ++_nodes > 2048) throw new FormatException("公式过长或嵌套过深。");
+            var start = _index;
             var first = Take();
             FormulaNode left;
             if (first.Kind is "+" or "-") left = new UnaryNode(first.Kind, Expression(70, depth + 1));
@@ -286,6 +307,8 @@ public static class FormulaSyntax
                 left = new ValueNode(CellValue.FromNumber(double.Parse(first.Text, NumberStyles.Float, CultureInfo.InvariantCulture)));
             else if (first.Kind is "word" or "quoted" or "number") left = Identifier(first, depth);
             else throw new FormatException("公式缺少表达式。");
+            if (_tokenStarts is not null && first.Kind != "(" && left is ReferenceNode or NameNode or StructuredReferenceNode)
+                _referenceSpans!.Add(left, (_tokenStarts[start], _tokenStarts[_index]));
             while (true)
             {
                 if (Current.Kind == "%" && 60 >= precedence) { Take(); left = new UnaryNode("%", left); continue; }

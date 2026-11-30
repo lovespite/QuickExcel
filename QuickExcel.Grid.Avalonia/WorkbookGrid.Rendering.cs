@@ -21,6 +21,14 @@ public sealed partial class WorkbookGrid
     private readonly Dictionary<SheetImage, SKBitmap?> _images = [];
     private readonly Dictionary<WorksheetChart, SKPicture> _charts = [];
     private long _pictureBytes, _imageBytes;
+    public IReadOnlyList<FormulaReferenceMark> HighlightedReferenceMarks { get; private set; } = [];
+    public IReadOnlyList<GridRange> HighlightedReferences => HighlightedReferenceMarks.Select(mark => mark.Range).ToArray();
+    public void HighlightReferences(IReadOnlyList<FormulaReferenceMark> ranges)
+    {
+        if (HighlightedReferenceMarks.SequenceEqual(ranges)) return;
+        HighlightedReferenceMarks = ranges.ToArray();
+        _overlay.InvalidateVisual();
+    }
     public long CellDrawingCount { get; private set; }
     public long ContentRenderCount { get; private set; }
     public double LastContentRenderMilliseconds { get; private set; }
@@ -235,15 +243,51 @@ public sealed partial class WorkbookGrid
             using var clip = context.PushClip(fragment.Clip);
             context.DrawRectangle(new SolidColorBrush(Color.FromArgb(22, 0, 128, 110)), new Pen(Brushes.Teal, 1.5 / _zoom), fragment.Bounds);
         }
-        foreach (var range in new[] { _fillPreview, _referenceRange }.OfType<GridCellRange>())
-        foreach (var fragment in Fragments(range))
-        {
-            using var clip = context.PushClip(fragment.Clip);
-            context.DrawRectangle(null, new Pen(Brushes.DodgerBlue, 2 / _zoom), fragment.Bounds);
-        }
+        if (_fillPreview is { } fill)
+            foreach (var fragment in Fragments(fill))
+            {
+                using var clip = context.PushClip(fragment.Clip);
+                context.DrawRectangle(null, new Pen(Brushes.DodgerBlue, 2 / _zoom), fragment.Bounds);
+            }
         if (FillHandle() is { } handle)
             context.DrawRectangle(Brushes.Teal, null, new Rect(handle.X / _zoom, handle.Y / _zoom, handle.Width / _zoom, handle.Height / _zoom));
         PaintFormulaAuditArrows(context);
+        PaintFormulaReferences(context);
         RenderingTrace?.Invoke("selection-end", Stopwatch.GetTimestamp());
+    }
+
+    private void PaintFormulaReferences(DrawingContext context)
+    {
+        if (HighlightedReferenceMarks.Count == 0) return;
+        var paints = new Dictionary<Color, (IBrush Fill, IPen Border)>();
+        foreach (var mark in HighlightedReferenceMarks)
+        {
+            var range = mark.Range;
+            var lastRow = Math.Min(range.Bottom, _rows.Count - 1);
+            var lastColumn = Math.Min(range.Right, _columns.Count - 1);
+            if (range.Top > lastRow || range.Left > lastColumn) continue;
+            foreach (var fragment in Fragments(new(range.Top, range.Left, lastRow, lastColumn)))
+            {
+                var bounds = fragment.Bounds;
+                var inset = Math.Min(1.5 / _zoom, Math.Min(bounds.Width, bounds.Height) / 4);
+                bounds = bounds.Deflate(inset);
+                var visible = bounds.Intersect(fragment.Clip);
+                if (visible.Width <= 0 || visible.Height <= 0) continue;
+                var color = FormulaReferenceColors.At(mark.ColorIndex);
+                if (!paints.TryGetValue(color, out var paint))
+                {
+                    paint = (new SolidColorBrush(Color.FromArgb(24, color.R, color.G, color.B)),
+                        new Pen(new SolidColorBrush(color), 1.5 / _zoom));
+                    paints.Add(color, paint);
+                }
+                using var clip = context.PushClip(fragment.Clip);
+                context.DrawRectangle(paint.Fill, null, visible);
+                // Clip each real edge before stroking it. A full-column reference can be millions of DIPs tall.
+                if (bounds.Top >= fragment.Clip.Top) context.DrawLine(paint.Border, visible.TopLeft, visible.TopRight);
+                if (bounds.Bottom <= fragment.Clip.Bottom && lastRow == range.Bottom) context.DrawLine(paint.Border, visible.BottomLeft, visible.BottomRight);
+                if (bounds.Left >= fragment.Clip.Left) context.DrawLine(paint.Border, visible.TopLeft, visible.BottomLeft);
+                if (bounds.Right <= fragment.Clip.Right && lastColumn == range.Right) context.DrawLine(paint.Border, visible.TopRight, visible.BottomRight);
+            }
+        }
     }
 }

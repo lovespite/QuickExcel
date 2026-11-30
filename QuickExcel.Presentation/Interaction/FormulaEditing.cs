@@ -8,6 +8,12 @@ public readonly record struct FormulaTextEdit(int Start, int Length, string Text
 public sealed record FormulaCompletion(int Start, int Length, string[] Names);
 public sealed record FormulaCallHint(string Name, int Argument, string Signature);
 public sealed record FormulaReference(GridRange Range, string? Sheet);
+public readonly record struct FormulaReferenceMark(GridRange Range, int ColorIndex);
+public readonly record struct FormulaReferenceSpan(int Start, int Length, int ColorIndex);
+public sealed record FormulaReferenceMap(IReadOnlyList<FormulaReferenceMark> Ranges, IReadOnlyList<FormulaReferenceSpan> Spans)
+{
+    public static FormulaReferenceMap Empty { get; } = new([], []);
+}
 
 /// <summary>Bounded lexical assistance for incomplete drafts; never evaluates or commits a formula.</summary>
 public static class FormulaEditing
@@ -173,6 +179,102 @@ public static class FormulaEditing
         }
         catch (Exception ex) when (ex is FormatException or OverflowException or RegexMatchTimeoutException or ArgumentException) { return null; }
     }
+
+    /// <summary>Pairs draft text with its referenced rectangles using one color per sheet and address.</summary>
+    public static FormulaReferenceMap ReferenceMap(string text, WorkbookSnapshot workbook, SheetId sheet, CellPosition origin)
+    {
+        if (!text.StartsWith('=') || text.Length > 8192) return FormulaReferenceMap.Empty;
+        var colors = new Dictionary<(SheetId, GridRange), int>();
+        var marks = new List<FormulaReferenceMark>();
+        var spans = new List<FormulaReferenceSpan>();
+        var operandColors = new Dictionary<FormulaNode, int?>();
+        int? Color(ReferenceNode reference)
+        {
+            var owner = reference.Sheet is null ? sheet : workbook.Sheets.FirstOrDefault(s =>
+                s.Name.Equals(reference.Sheet, StringComparison.OrdinalIgnoreCase))?.Id;
+            if (owner is null) return null;
+            var range = new GridRange(reference.Row, reference.Column, reference.EndRow, reference.EndColumn);
+            if (colors.TryGetValue((owner.Value, range), out var color)) return color;
+            color = colors.Count;
+            colors.Add((owner.Value, range), color);
+            if (owner == sheet) marks.Add(new(range, color));
+            return color;
+        }
+        foreach (var (node, start, length) in TryReadOperands(text) ?? DraftOperands(text))
+        {
+            if (node is ReferenceNode direct)
+            {
+                if (Color(direct) is { } color) spans.Add(new(start, length, color));
+                continue;
+            }
+            if (!operandColors.TryGetValue(node, out var operandColor))
+            {
+                var colorsForOperand = ResolveOperand(node, workbook, sheet, origin).Select(Color).OfType<int>().Distinct().ToArray();
+                // An expression-valued name can depend on several distinct rectangles.
+                operandColors[node] = operandColor = colorsForOperand.Length == 1 ? colorsForOperand[0] : null;
+            }
+            if (operandColor is { } index) spans.Add(new(start, length, index));
+        }
+        return new(marks, spans);
+    }
+
+    private static ReferenceNode[] ResolveOperand(FormulaNode node, WorkbookSnapshot workbook, SheetId sheet, CellPosition origin)
+    {
+        try
+        {
+            if (node is StructuredReferenceNode table && StructuredReferences.Bind(table, workbook, sheet, origin) is ReferenceNode range)
+                return [range];
+            if (node is NameNode name && (FormulaBinding.ResolveName(workbook, sheet, name) is not null ||
+                StructuredReferences.Resolve(workbook, sheet, origin, new(name.Name, Sheet: name.Sheet)) is not null))
+                return FormulaSyntax.Walk(FormulaBinding.Bind(name, workbook, sheet, origin)).OfType<ReferenceNode>().ToArray();
+        }
+        catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException) { }
+        return [];
+    }
+
+    private static (FormulaNode Node, int Start, int Length)[]? TryReadOperands(string text)
+    {
+        try { return FormulaSyntax.ReferenceOperands(text).ToArray(); }
+        catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException) { return null; }
+    }
+
+    // A missing argument or closing parenthesis is normal while typing. Recover complete operands
+    // with the same reference grammar, keeping quoted names, strings and bracketed table selectors intact.
+    private static IEnumerable<(FormulaNode Node, int Start, int Length)> DraftOperands(string text)
+    {
+        var start = 1;
+        for (var i = start; i <= text.Length; i++)
+        {
+            var c = i < text.Length ? text[i] : '\0';
+            if (c is '"' or '\'')
+            {
+                while (++i < text.Length)
+                {
+                    if (text[i] != c) continue;
+                    if (i + 1 == text.Length || text[i + 1] != c) break;
+                    i++;
+                }
+                continue;
+            }
+            if (c == '[')
+            {
+                var end = i;
+                try { StructuredReferences.Token(text, ref end); }
+                catch (FormatException) { yield break; }
+                i = end - 1;
+                continue;
+            }
+            if (i != text.Length && !"=+-*/^&<>%,()".Contains(c)) continue;
+            if (i > start && c != '(')
+            {
+                var operand = text.AsSpan(start, i - start).TrimEnd().TrimEnd(':').TrimEnd().ToString();
+                if (operand.Length > 0 && TryReadOperands(operand) is { } parsed)
+                    foreach (var part in parsed) yield return (part.Node, start + part.Start, part.Length);
+            }
+            start = i + 1;
+        }
+    }
+
     public static string Address(GridRange range) => FormulaSyntax.ColumnName(range.Left) + (range.Top + 1) +
         (range.Count == 1 ? "" : ":" + FormulaSyntax.ColumnName(range.Right) + (range.Bottom + 1));
 }

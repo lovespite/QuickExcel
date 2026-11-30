@@ -28,12 +28,13 @@ public sealed partial class MainWindow
         Directory.CreateDirectory(directory); var checks = new List<string>(); Exception? error = null;
         void Check(bool result, string label) { if (!result) throw new InvalidOperationException(label); checks.Add(label); }
         void PressKey(Key key, KeyModifiers modifiers = KeyModifiers.None) => _grid.CellEditor.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, KeyModifiers = modifiers });
-        async Task<string> Capture(string name)
+        async Task<string> Capture(string name, Control? view = null)
         {
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             var file = Path.Combine(directory, name + ".png");
-            using var image = new RenderTargetBitmap(new PixelSize((int)_grid.Bounds.Width, (int)_grid.Bounds.Height), new Vector(96, 96));
-            image.Render(_grid); image.Save(file, PngBitmapEncoderOptions.Default); return file;
+            view ??= _grid;
+            using var image = new RenderTargetBitmap(new PixelSize((int)view.Bounds.Width, (int)view.Bounds.Height), new Vector(96, 96));
+            image.Render(view); image.Save(file, PngBitmapEncoderOptions.Default); return file;
         }
         try
         {
@@ -167,7 +168,7 @@ public sealed partial class MainWindow
             _grid.Cancel(); _grid.Select(new(30, 0)); _formula.Focus(); _formula.Text = "=SUM()"; _formula.CaretIndex = 5; _formula.SelectionStart = _formula.SelectionEnd = 5;
             Check(PickFormulaReference(new(5, 0, 5, 0)) && PickFormulaReference(new(5, 0, 7, 1)) && _formula.Text == "=SUM(A6:B8)", "Formula-bar reference drag replaces one draft slot");
             _formulaGesture = null; Check(await CommitFormulaAsync() && Document.GetCellInput(0, 30, 0) == "=SUM(A6:B8)", "Picked formula commits to original owner");
-            await RunFormulaReferenceChecksAsync(Check);
+            await RunFormulaReferenceChecksAsync(Check, name => Capture(name, this));
             _grid.Select(new(35, 0)); _workspace.Editor.SetCell(0, 35, 0, "自动列宽需要完整测量远端内容"); Synchronize();
             var oldWidth = DrawingGeometry.ColumnSize(Document.Snapshot.Sheets[0], 0); await AutoFitAsync(SheetAxis.Column, 0);
             Check(DrawingGeometry.ColumnSize(Document.Snapshot.Sheets[0], 0) > oldWidth, "Auto-fit measures offscreen stored content");

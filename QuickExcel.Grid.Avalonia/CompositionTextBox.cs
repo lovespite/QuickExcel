@@ -6,10 +6,11 @@ using Avalonia.Controls.Primitives;
 namespace QuickExcel.Grid.Avalonia;
 
 /// <summary>Observe the native TextBox preedit lifecycle without replacing its IME client.</summary>
-public sealed class CompositionTextBox : TextBox
+public class CompositionTextBox : TextBox
 {
     protected override Type StyleKeyOverride => typeof(TextBox);
     private TextPresenter? _presenter;
+    protected TextPresenter? NativePresenter => _presenter;
     public bool IsComposing => !string.IsNullOrEmpty(_presenter?.PreeditText);
     public event Action? CompositionChanged;
     protected override void OnApplyTemplate(TemplateAppliedEventArgs e)

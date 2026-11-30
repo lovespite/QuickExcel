@@ -22,7 +22,7 @@ public sealed partial class MainWindow : Window
     private readonly WorkbookWorkspace _workspace;
     private readonly WorkbookServices _services;
     private readonly WorkbookGrid _grid = new();
-    private readonly CompositionTextBox _formula = new() { AcceptsReturn = true, NewLine = "\n",
+    private readonly FormulaTextBox _formula = new() { AcceptsReturn = true, NewLine = "\n",
         TextWrapping = TextWrapping.Wrap, VerticalContentAlignment = VerticalAlignment.Top };
     private readonly TextBlock _address = new() { Width = 86, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _status = new() { Text = UiText.Get("就绪"), Margin = new(12, 5) };
@@ -78,7 +78,7 @@ public sealed partial class MainWindow : Window
         _grid.CommitCellAsync = (index, owner, text) => CommitCellAsync(index, owner, text, _grid.CellEditor);
         _grid.BeforeSelection = CommitFormula;
         _grid.ZoomRequested += async zoom => await PerformAsync(() => ZoomAsync(zoom, preserveDraft: true));
-        _grid.DraftEnded += () => { CloseFormulaHelp(); _grid.HighlightReference(null); };
+        _grid.DraftEnded += () => { CloseFormulaHelp(); ClearFormulaReferences(); };
         _grid.SelectionChanged += () =>
         {
             if (_synchronizing) return;
@@ -91,7 +91,7 @@ public sealed partial class MainWindow : Window
         {
             if (_formula.IsComposing) return;
             if (e.Key == Key.Enter) { e.Handled = true; if (await CommitFormulaAsync()) _grid.Select(_grid.Current); }
-            if (e.Key == Key.Escape) { e.Handled = true; _formulaDirty = false; _formulaOwner = null; CloseFormulaHelp(); _grid.HighlightReference(null); UpdateFormula(); _grid.Select(_grid.Current); }
+            if (e.Key == Key.Escape) { e.Handled = true; _formulaDirty = false; _formulaOwner = null; CloseFormulaHelp(); ClearFormulaReferences(); UpdateFormula(); _grid.Select(_grid.Current); }
         }, RoutingStrategies.Tunnel);
         InstallValidationCompletion();
         _sheets.SelectionChanged += async (_, _) =>
@@ -363,10 +363,13 @@ public sealed partial class MainWindow : Window
     }
     private void UpdateFormula()
     {
-        if (_formulaDirty || _formula.IsComposing) return;
-        var sheet = Document.Snapshot.Sheets[SheetIndex];
-        _synchronizing = true; _formula.Text = ProtectionSafety.HidesFormula(Document.Snapshot, sheet, _grid.Current.Row, _grid.Current.Column) ? "" : Document.GetCellInput(SheetIndex, _grid.Current.Row, _grid.Current.Column); _synchronizing = false;
-        _formulaOwner = null; _formula.IsReadOnly = _grid.SelectedDrawingObject is not null || _grid.IsCellReadOnly(_grid.Current);
+        if (!_formulaDirty && !_formula.IsComposing)
+        {
+            var sheet = Document.Snapshot.Sheets[SheetIndex];
+            _synchronizing = true; _formula.Text = ProtectionSafety.HidesFormula(Document.Snapshot, sheet, _grid.Current.Row, _grid.Current.Column) ? "" : Document.GetCellInput(SheetIndex, _grid.Current.Row, _grid.Current.Column); _synchronizing = false;
+            _formulaOwner = null; _formula.IsReadOnly = _grid.SelectedDrawingObject is not null || _grid.IsCellReadOnly(_grid.Current);
+        }
+        RefreshFocusedFormulaReferences();
     }
     private Task<bool>? _formulaCommit;
     private bool CommitFormula()
@@ -390,7 +393,7 @@ public sealed partial class MainWindow : Window
             var owner = _formulaOwner ?? new(Document.Snapshot.ActiveSheetId, _grid.Current.Row, _grid.Current.Column);
             var index = Document.Snapshot.Sheets.IndexOf(Document.Snapshot.GetSheet(owner.SheetId));
             if (!await CommitCellAsync(index, new(owner.Row, owner.Column), _formula.Text ?? "", _formula)) return false;
-            _formulaDirty = false; _formulaOwner = null; CloseFormulaHelp(); _grid.HighlightReference(null); UpdateFormula(); return true;
+            _formulaDirty = false; _formulaOwner = null; CloseFormulaHelp(); UpdateFormula(); ClearFormulaReferences(); return true;
         }
         finally { _formulaCommit = null; _formula.IsReadOnly = _grid.IsCellReadOnly(_grid.Current); }
     }
