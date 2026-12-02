@@ -23,6 +23,11 @@ public sealed partial class TypedWorkbookStorage
     public static void CheckWriteAccess(string path)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+        CheckDirectoryWriteAccess(path);
+    }
+
+    public static void CheckDirectoryWriteAccess(string path)
+    {
         var probe = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, ".quickexcel-write-" + Guid.NewGuid().ToString("N") + ".tmp");
         using var directoryAccess = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
     }

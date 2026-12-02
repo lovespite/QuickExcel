@@ -117,11 +117,13 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'tools/QuickExcel.ScriptLibraries/package-lock.json') -Destination (Join-Path $metadata 'script-libraries-package-lock.json')
     Copy-Item -LiteralPath (Join-Path $root 'artifacts/script-libraries/catalog.json') -Destination (Join-Path $metadata 'script-libraries-catalog.json')
     if ($CodeSigningCertificateThumbprint) {
-        $code = @(Get-ChildItem -LiteralPath $package -Recurse -File | Where-Object { $_.Name -match '^QuickExcel\..*\.(exe|dll)$|^quickxl\.exe$' } | ForEach-Object FullName)
+        $code = @(Get-ChildItem -LiteralPath $package -Recurse -File | Where-Object { $_.Name -match '^QuickExcel\..*\.(exe|dll)$|^quickxl(-cli)?\.exe$' } | ForEach-Object FullName)
         & "$PSScriptRoot/sign-windows-code.ps1" -CertificateThumbprint $CodeSigningCertificateThumbprint -Path $code
     }
     $selfCheck = 'not-run'
     if ($RunSmoke -or $CreateArchive -or $Activate) {
+        $consoleVersion = & (Join-Path $package 'bin/quickxl-cli.exe') --version
+        if ($LASTEXITCODE -ne 0 -or $consoleVersion -ne $version) { throw 'Published console apphost version check failed.' }
         $checkDirectory = Join-Path $evidence 'self-check'
         $process = Start-Process -FilePath (Join-Path $package 'quickxl.exe') -ArgumentList @('--self-check', ('"{0}"' -f $checkDirectory)) -WorkingDirectory $package -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $evidence 'stdout.log') -RedirectStandardError (Join-Path $evidence 'stderr.log')
         try {

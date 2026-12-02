@@ -36,6 +36,8 @@ internal static class Program
         // Capture the process policy before removing this position-independent switch from file/diagnostic parsing.
         _ = QuickExcel.Runtime.ScriptExecutionPolicy.Current;
         args = args.Where(argument => argument != "--no-scripts").ToArray();
+        if (OperatingSystem.IsWindows() && string.Equals(Path.GetFileName(Environment.ProcessPath), "quickxl-cli.exe", StringComparison.OrdinalIgnoreCase))
+            return AutomationCommand.Run(args);
 #if !QUICKEXCEL_DIAGNOSTICS
         if (args.FirstOrDefault()?.StartsWith("--", StringComparison.Ordinal) == true &&
             (args.Length < 2 || args[0] is not ("--self-check" or "--user-data"))) return 2;

@@ -38,6 +38,10 @@ internal static class SelectedFileSystem
     private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern bool GetVolumeNameForVolumeMountPointW(string root, StringBuilder volume, uint capacity);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern uint GetLongPathNameW(string path, StringBuilder name, uint capacity);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern uint GetShortPathNameW(string path, StringBuilder name, uint capacity);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out Info info);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -98,7 +102,7 @@ internal static class SelectedFileSystem
     // the actual open workbook without granting a script access to that path.
     internal static Identity? WorkbookIdentity(string path)
     {
-        using var file = CreateFileW(path, Inspect, 7, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        using var file = CreateFileW(path, Inspect, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
         if (!file.IsInvalid) return Stat(file).Id;
         var error = LastError();
         if (error is UserFileError { Code: "ItemNotFound" }) return null;
@@ -159,6 +163,21 @@ internal static class SelectedFileSystem
         if (!CreateDirectoryW(path, IntPtr.Zero)) throw LastError();
     }
 
+    internal static bool HasReservedName(Target target, HashSet<string> reserved)
+    {
+        // A competing creator may occupy a reserved output after job startup.
+        // Test both NTFS spellings while its verified parent chain is pinned.
+        using var chain = new Chain(target.Path, target.Parents);
+        using var pin = chain.Pin();
+        var name = new StringBuilder(32768);
+        uint length = GetLongPathNameW(chain.PhysicalPath, name, (uint)name.Capacity);
+        if (length == 0 || length >= name.Capacity) throw UserFileError.Conflict();
+        if (reserved.Contains(Path.GetFileName(name.ToString()))) return true;
+        length = GetShortPathNameW(chain.PhysicalPath, name, (uint)name.Capacity);
+        if (length == 0 || length >= name.Capacity) throw UserFileError.Conflict();
+        return reserved.Contains(Path.GetFileName(name.ToString()));
+    }
+
     internal static void Remove(SafeFileHandle handle)
     {
         byte delete = 1;
@@ -167,7 +186,7 @@ internal static class SelectedFileSystem
 
     // A checked overwrite must validate and modify the SAME object atomically. A path-based
     // check followed by File.Move(overwrite:true) would overwrite a concurrently replaced file.
-    internal static Stamp Publish(Chain chain, Stamp? expected, MemoryStream draft, CancellationToken token)
+    internal static Stamp Publish(Chain chain, Stamp? expected, MemoryStream draft, CancellationToken token, AutomationActionAccess? automation = null)
     {
         using var transaction = CreateTransaction(IntPtr.Zero, IntPtr.Zero, 0, 0, 0, 0, null);
         if (transaction.IsInvalid) throw LastError();
@@ -187,7 +206,14 @@ internal static class SelectedFileSystem
             target.Flush();
         }
         token.ThrowIfCancellationRequested();
-        if (!CommitTransaction(transaction)) throw LastError();
+        if (!CommitTransaction(transaction))
+        {
+            var error = LastError();
+            // A failed transaction-manager acknowledgement cannot confirm publication to a scheduler.
+            automation?.RecordUncertainPublication();
+            throw error;
+        }
+        automation?.RecordFilePublication();
         var result = chain.Observe();
         return result?.Id == published ? result : throw UserFileError.Conflict();
     }

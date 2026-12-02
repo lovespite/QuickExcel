@@ -170,6 +170,7 @@ internal sealed partial class SettingsWindow
         title.VerticalAlignment = VerticalAlignment.Center;
         _page.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { icon, title } });
         _page.Children.Add(Note($"{RuntimeInformation.FrameworkDescription}    ·    {RuntimeInformation.ProcessArchitecture}"));
+        _page.Children.Add(Note("Windows MSI · WiX Toolset 4.0.6 · © .NET Foundation and contributors · MS-RL"));
         _page.Children.Add(Note("Copyright in the original code belongs to its respective authors. QuickExcel has not declared a project-wide open-source license. Third-party components are distributed under their respective licenses."));
         _page.Children.Add(Note(UiText.Get("数据库导入导出使用 Microsoft.Data.Sqlite、SQLitePCLRaw、SQLite 与 .NET ODBC。许可证及原作者声明收录在下方；ODBC 驱动由用户安装并遵循各自许可。")));
         _page.Children.Add(Note(UiText.Get("内置脚本库：Lodash、decimal.js、Day.js、Papa Parse、simple-statistics、Zod、Fuse.js、Arquero 和 math.js。版本、适配说明和原作者许可证见下方。")));

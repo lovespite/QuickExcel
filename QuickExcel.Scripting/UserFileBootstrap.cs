@@ -39,6 +39,11 @@ public sealed partial class JscSession
             return actionProgress;
         }
         const userFileSystem = freeze({
+            async getScopeDirectory() {
+                const round = fileRound;
+                if (!round) throw fsError('PermissionDenied', 'No directory scope was granted.');
+                return makeEntry(round, await fileCall(round, 'getScopeDirectory'));
+            },
             async getUserSelectedFiles(options) {
                 const round = fileRound;
                 return freeze((await fileCall(round, 'selectFiles', options)).map(e => makeEntry(round, e)));
@@ -54,8 +59,9 @@ public sealed partial class JscSession
             const base = { type: entry.type, name: entry.name, stat: async () => freeze(await call('stat')), release: () => call('release') };
             if (entry.type === 'file') {
                 const file = freeze({ ...base,
-                    async openWorkbook() {
-                        const opened = await queueFileCall(round, SelectedWorkbookError, 'openWorkbook', [entry.id]);
+                    async openWorkbook(readonly = false) {
+                        if (typeof readonly !== 'boolean') throw new SelectedWorkbookError('InvalidArgument', 'Expected a boolean readonly argument.');
+                        const opened = await queueFileCall(round, SelectedWorkbookError, 'openWorkbook', [entry.id, readonly]);
                         return makeSelectedWorkbook(round, opened.id);
                     },
                     async open(options) {

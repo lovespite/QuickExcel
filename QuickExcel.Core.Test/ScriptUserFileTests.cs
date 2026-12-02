@@ -426,6 +426,36 @@ public class ScriptUserFileTests : IDisposable
     }
 
     [Theory]
+    [InlineData("xlsx", "r")]
+    [InlineData("xlsq", "rw")]
+    public void DetachedReadOnlyWorkbookReleasesSourceBeforeFirstRead(string extension, string access)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var path = Path.Combine(_dir, "detached." + extension);
+        var storage = new TypedWorkbookStorage();
+        storage.Save(path, Book(Sheet("Original", (0, 0, N(17)))));
+        using var doc = Open($$"""
+            export async function main(w,h) {
+              const [f] = await h.fs.getUserSelectedFiles({mode:'open',fileMode:'open',fileAccess:'{{access}}'});
+              const copy = await f.openWorkbook(true);
+              await h.fs.getUserSelectedDirectory();
+              const cell = copy.workbook.getWorksheet('Original').getRange('A1');
+              if (cell.getValue() !== 17) throw Error('snapshot changed');
+              try { cell.setValue(18); throw Error('snapshot writable'); } catch(e) { if(e.code!=='PermissionDenied') throw e; }
+              await copy.abort();
+            }
+            """, (request, _, _) => {
+                if (!request.Directory) return Task.FromResult(new ScriptFileSelection([path]));
+                using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+                File.Move(path, path + ".previous");
+                storage.Save(path, Book(Sheet("Replacement")));
+                return Task.FromResult(new ScriptFileSelection([]));
+            });
+        doc.RunAction("action");
+        Assert.Equal("Replacement", storage.Open(path).Sheets.Single().Name);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void FilesAndDirectoriesUseActionScopedStreams(bool buffered)

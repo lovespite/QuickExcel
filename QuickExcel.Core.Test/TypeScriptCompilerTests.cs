@@ -132,6 +132,7 @@ public sealed class TypeScriptCompilerTests
                 mode: 'open', fileMode: 'open', fileAccess: 'r', multiSelect: true
               });
               const directory: QuickExcel.DirectoryHandle | null = await host.fs.getUserSelectedDirectory();
+              const scope: QuickExcel.DirectoryHandle = await host.fs.getScopeDirectory();
               const directories: readonly QuickExcel.DirectoryHandle[] =
                 await host.fs.getUserSelectedDirectory({ multiSelect: true, fileAccess: 'rw', allowDelete: true });
               if (directory) {
@@ -149,6 +150,10 @@ public sealed class TypeScriptCompilerTests
               workbook.files.writeBytes('//mem/header', bytes.subarray(0, await pending));
               await stream.close();
               const selected: QuickExcel.SelectedWorkbook = await file.openWorkbook();
+              await (await file.openWorkbook(true)).close();
+              await (await file.openWorkbook(false)).abort();
+              // @ts-expect-error The readonly parameter requires a boolean.
+              await file.openWorkbook("true");
               const copy: Promise<void> = workbook.saveAs(file, "xlsx");
               await copy;
               await selected.saveAs(file, "xlsq");

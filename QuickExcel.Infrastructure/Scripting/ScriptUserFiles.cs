@@ -8,7 +8,7 @@ namespace QuickExcel.Runtime;
 
 /// <summary>One Action owns this broker and all of its non-transferable grants, streams and cursors.</summary>
 internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<IDisposable> beginInteraction,
-    CancellationToken cancellation) : IDisposable
+    CancellationToken cancellation, AutomationActionAccess? automation = null) : IDisposable
 {
     private const int Block = 64 * 1024, BufferedLimit = 4 * 1024 * 1024, DraftLimit = 16 * 1024 * 1024;
     private sealed class Entry(Target target, Stamp? stamp, bool directory, string access, string mode, bool delete)
@@ -72,7 +72,19 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
     private JsonNode? Dispatch(string method, JsonElement a)
     {
         if (a.ValueKind != JsonValueKind.Array || a.GetArrayLength() > 5) throw UserFileError.Invalid();
-        if (method is "selectFiles" or "selectDirectory") return Select(a[0], method == "selectDirectory");
+        if (method == "getScopeDirectory")
+        {
+            var scope = automation?.Scope ?? throw UserFileError.Denied();
+            using var directory = new Chain(scope.Path, scope.Parents);
+            var stamp = directory.Observe();
+            if (stamp?.Id != automation.ScopeIdentity) throw UserFileError.Conflict();
+            return Grant(new(scope, stamp, true, "rw", "open", false));
+        }
+        if (method is "selectFiles" or "selectDirectory")
+        {
+            if (request.UserFilePicker is null) throw UserFileError.Unsupported();
+            return Select(a[0], method == "selectDirectory");
+        }
         if (method == "beginSaveAs") return BeginSaveAs();
         var id = a[0].GetString()!;
         if (method == "next") return Next(id);
@@ -88,7 +100,15 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
         {
             case "stat": return Info(entry.Target.Path, entry.Stamp, entry.Directory);
             case "open" when !entry.Directory: return OpenStream(entry, chain, a[1].GetBoolean());
-            case "openWorkbook" when !entry.Directory: return OpenStream(entry, chain, buffered: false, workbook: true);
+            case "openWorkbook" when !entry.Directory && a.GetArrayLength() is 1 or 2:
+                var detached = a.GetArrayLength() == 2 && a[1].GetBoolean();
+                if (detached)
+                {
+                    if (!entry.CanRead) throw UserFileError.Denied();
+                    CheckType(entry.Stamp, false, "open", "r");
+                    entry = new(entry.Target, entry.Stamp, false, "r", "open", false);
+                }
+                return OpenStream(entry, chain, buffered: false, workbook: true, detached: detached);
             case "getFile" when entry.Directory: return Child(entry, a[1].GetString()!, a[2], false);
             case "getDirectory" when entry.Directory: return Child(entry, a[1].GetString()!, a[2], true);
             case "entries" when entry.Directory:
@@ -230,8 +250,10 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
         if (stamp is null && directory && Flag(options, "create"))
         {
             if (!parent.CanWrite) throw UserFileError.Denied();
+            automation?.RequireWritable(target, stamp);
             cancellation.ThrowIfCancellationRequested();
             MakeDirectory(chain.PhysicalPath);
+            automation?.RecordFilePublication();
             stamp = chain.Observe();
         }
         CheckType(stamp, directory, mode, access);
@@ -313,19 +335,22 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
 
     private void RequireWriterAvailable(Entry entry)
     {
+        automation?.RequireWritable(entry.Target, entry.Stamp);
         Writable(entry.Target.Path, entry.Stamp);
         if (_streams.Values.Any(s => s.Entry.CanWrite && SameTarget(s.Entry, entry))) throw new UserFileError("Locked", "File already has a writer.");
     }
 
     private void PublishDraft(Entry entry, Chain chain, MemoryStream data)
     {
+        if (!entry.CanWrite) throw UserFileError.Denied();
         Verify(entry, chain.Observe());
+        automation?.RequireWritable(entry.Target, entry.Stamp);
         Writable(entry.Target.Path, entry.Stamp);
-        entry.Stamp = Publish(chain, entry.Stamp, data, cancellation);
+        entry.Stamp = Publish(chain, entry.Stamp, data, cancellation, automation);
         entry.Mode = "open";
     }
 
-    private JsonObject OpenStream(Entry entry, Chain chain, bool buffered, bool workbook = false)
+    private JsonObject OpenStream(Entry entry, Chain chain, bool buffered, bool workbook = false, bool detached = false)
     {
         if (_streams.Count >= 16) throw UserFileError.Limit();
         var keep = entry.Stamp is not null && entry.Mode != "create";
@@ -364,6 +389,7 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
             if (workbook)
             {
                 opened.Workbook = LoadWorkbook(opened, keep);
+                if (detached) data.Dispose(); // All reads now use the parsed snapshot.
                 var model = ScriptWorkbookModel.ForFileDraft(opened.Workbook, () =>
                 {
                     cancellation.ThrowIfCancellationRequested();
@@ -387,7 +413,7 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
             using (stream)
             {
                 if (stream.Failed) throw new UserFileError("TransactionAborted", "File draft was discarded.");
-                if (stream.Dirty)
+                if (stream.Dirty && entry.CanWrite)
                 {
                     using var encoded = stream.Workbook is null ? null : EncodeWorkbook(stream.Workbook.Snapshot, entry);
                     using var chain = new Chain(entry.Target.Path, entry.Target.Parents);

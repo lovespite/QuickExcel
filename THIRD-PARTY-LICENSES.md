@@ -78,3 +78,7 @@ See [the Office Scripts notice](third_party/office-scripts-docs/NOTICE.md), also
 ## RichTextKit
 
 The [RichTextKit source record](third_party/RichTextKit/SOURCES.md) identifies the upstream revision, archive SHA-256, and QuickExcel modifications.
+
+## Windows Installer UI
+
+The Windows MSI includes unmodified WiX Toolset 4.0.6 dialog resources, copyright .NET Foundation and contributors, used under the Microsoft Reciprocal License. The MSI installs the license in `Licenses/WIX-LICENSE.txt` and the upstream source in `Licenses/WIX-SOURCE.zip`. [WiX source for this release](https://github.com/wixtoolset/wix/tree/v4.0.6/src/ext/UI)

@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>QuickExcel.Avalonia</AssemblyName>
-    <Version>10.8.0</Version>
+    <Version>11.0.0</Version>
     <QuickExcelDiagnostics Condition="'$(QuickExcelDiagnostics)' == ''">true</QuickExcelDiagnostics>
     <DefineConstants Condition="'$(QuickExcelDiagnostics)' == 'true'">$(DefineConstants);QUICKEXCEL_DIAGNOSTICS</DefineConstants>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
@@ -83,6 +83,19 @@
           Condition="'$(UseAppHost)' == 'true' and '$(_NativeExecutableExtension)' == '.exe' and '$(StartAction)' != 'Program'">
     <PropertyGroup><RunCommand>$(TargetDir)quickxl.exe</RunCommand></PropertyGroup>
   </Target>
+  <!-- The console apphost binds directly to the same self-contained application and Worker. -->
+  <Target Name="CreateWindowsConsoleLauncher" AfterTargets="_CreateAppHost" Condition="'$(_NativeExecutableExtension)' == '.exe'">
+    <MakeDir Directories="$(IntermediateOutputPath)cli" />
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                   AppHostDestinationPath="$(IntermediateOutputPath)cli/quickxl-cli.exe"
+                   AppBinaryName="../$(AssemblyName)$(TargetExt)"
+                   IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                   WindowsGraphicalUserInterface="false" />
+  </Target>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows')) and ('$(RuntimeIdentifier)' == '' or '$(RuntimeIdentifier)' == 'win-x64')">
+    <None Include="$(IntermediateOutputPath)cli/quickxl-cli.exe" Link="bin/quickxl-cli.exe"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
   <Target Name="IncludeDotNetRuntimeNotices" AfterTargets="ComputeFilesToPublish" Condition="'$(SelfContained)' == 'true'">
     <ItemGroup>
       <_DotNetRuntime Include="@(ResolvedRuntimePack)" Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'" />

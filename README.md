@@ -1,10 +1,12 @@
-# QuickExcel 5.1.0
+# QuickExcel 11.0.0
 
 QuickExcel 是基于 .NET 10、Avalonia 和 Skia 的桌面电子表格应用，提供自有的类型化 XLSX/XLSQ 存储、增量公式计算，以及在独立沙箱中运行的 JavaScript / TypeScript 脚本。默认交付平台为 Windows x64；Linux x64 与 macOS arm64 的支持范围单独验证。
 
 当前源码版本以 [桌面项目的 Version](QuickExcel.Desktop.Avalonia/QuickExcel.Desktop.Avalonia.csproj) 为准。4.0.0 的 Windows 发布采用 **Native AOT 脚本 worker + 部分裁剪的自包含桌面运行时**，JSC、ICU 与 TypeScript 仅随 worker 分发。实现与交付证据见 [4.0 发布记录](QuickExcel.Desktop/docs/84-native-aot-and-trimming.md)。
 
 ## 最近更新
+
+2026-12-02：Windows x64 MSI 支持按当前用户安装和升级桌面程序。勾选“命令行工具”即可用 `quickxl-cli run` 或 `batch` 对 XLSX 执行外部 JavaScript。脚本可用 `file.openWorkbook(true)` 读取快照并立即释放源文件。[命令、权限和退出码](QuickExcel.Desktop/docs/89-headless-xlsx-automation-plan.md) · [外部文件 API](QuickExcel.Desktop/docs/88-script-user-selected-files.md)
 
 以下版本均更新于 2026-11-20，按版本从新到旧排列：
 

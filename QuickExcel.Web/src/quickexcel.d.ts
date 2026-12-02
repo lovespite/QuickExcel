@@ -4334,6 +4334,8 @@ declare namespace QuickExcel {
     getUserSelectedFiles(options: FileSelectOptions): Promise<readonly FileHandle[]>;
     /** Select multiple directories. Cancellation gives an empty array. */
     getUserSelectedDirectory(options: DirectorySelectOptions & { multiSelect: true }): Promise<readonly DirectoryHandle[]>;
+    /** Gets the directory explicitly granted to this unattended Action. */
+    getScopeDirectory(): Promise<DirectoryHandle>;
     /** Select a directory. Cancellation gives null. */
     getUserSelectedDirectory(options?: DirectorySelectOptions & { multiSelect?: false }): Promise<DirectoryHandle | null>;
     /** Select directories. The result follows multiSelect. */
@@ -4365,8 +4367,8 @@ declare namespace QuickExcel {
     open(): Promise<BufferedFileStream>;
     /** Open a host-backed stream with asynchronous byte and text operations. */
     open(options: { buffering: 'stream' }): Promise<StreamingFileStream>;
-    /** Open the selected XLSX or XLSQ as a private workbook draft. */
-    openWorkbook(): Promise<SelectedWorkbook>;
+    /** Pass true to read an existing workbook snapshot and release its source file immediately. */
+    openWorkbook(readonly?: boolean): Promise<SelectedWorkbook>;
   }
 
   interface WorkbookSaveAs {

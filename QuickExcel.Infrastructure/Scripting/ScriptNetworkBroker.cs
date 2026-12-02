@@ -52,10 +52,11 @@ public static class ScriptNetworkBroker
     }
 
     internal static JsonElement Fetch(JsonElement call, IReadOnlyList<string> authorizedHosts, CancellationToken cancellation,
-        Action<ScriptNetworkEntry>? record = null, ScriptNetworkOptions? options = null) => FetchAsync(call, authorizedHosts, cancellation, record, options).GetAwaiter().GetResult();
+        Action<ScriptNetworkEntry>? record = null, ScriptNetworkOptions? options = null, AutomationActionAccess? automation = null) =>
+        FetchAsync(call, authorizedHosts, cancellation, record, options, automation).GetAwaiter().GetResult();
 
     internal static async Task<JsonElement> FetchAsync(JsonElement call, IReadOnlyList<string> authorizedHosts,
-        CancellationToken cancellation, Action<ScriptNetworkEntry>? record = null, ScriptNetworkOptions? options = null)
+        CancellationToken cancellation, Action<ScriptNetworkEntry>? record = null, ScriptNetworkOptions? options = null, AutomationActionAccess? automation = null)
     {
         var started = DateTimeOffset.UtcNow;
         var timer = Stopwatch.StartNew();
@@ -114,6 +115,7 @@ public static class ScriptNetworkBroker
                         request.Content ??= new ByteArrayContent([]);
                         if (!request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value)) throw new InvalidOperationException("无效的 HTTP 请求头。");
                     }
+                if (automation is not null) automation.HttpPossiblySent = true;
                 using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
                 status = (int)response.StatusCode; statusText = response.ReasonPhrase ?? "";
                 responseUrl = uri.AbsoluteUri;

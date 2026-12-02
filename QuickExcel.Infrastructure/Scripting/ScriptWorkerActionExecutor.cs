@@ -6,7 +6,7 @@ using QuickExcel.ScriptContracts;
 
 namespace QuickExcel.Runtime;
 
-public sealed class ScriptWorkerActionExecutor(string? executablePath = null) : IScriptActionExecutor
+public sealed class ScriptWorkerActionExecutor(string? executablePath = null, AutomationActionAccess? automation = null) : IScriptActionExecutor
 {
     private readonly string _executable = Path.GetFullPath(executablePath ?? Path.Combine(AppContext.BaseDirectory, "ScriptWorker", OperatingSystem.IsWindows() ? "QuickExcel.ScriptWorker.exe" : "QuickExcel.ScriptWorker"));
     private static ScriptModuleSet ExecutionModules(ScriptActionRequest request)
@@ -89,8 +89,8 @@ public sealed class ScriptWorkerActionExecutor(string? executablePath = null) : 
         }
         var adapter = request.Model is null ? null : new ScriptModelAdapter(request, linked.Token);
         using var deadlines = new ScriptPickerDeadline(linked, runtime, elapsed, timeLimit);
-        var allowFiles = isAction && request.Snapshot.ScriptModules.ScriptApiVersion == 4 && request.UserFilePicker is not null;
-        using var files = allowFiles ? new ScriptUserFiles(request, deadlines.Begin, runtime.RoundCancellation) : null;
+        var allowFiles = isAction && request.Snapshot.ScriptModules.ScriptApiVersion == 4 && (request.UserFilePicker is not null || automation is not null);
+        using var files = allowFiles ? new ScriptUserFiles(request, deadlines.Begin, runtime.RoundCancellation, automation) : null;
         var networkRequests = 0;
         ModelReply HostCall(ModelCall call)
         {
@@ -118,7 +118,7 @@ public sealed class ScriptWorkerActionExecutor(string? executablePath = null) : 
                     throw new InvalidOperationException("fetch 只能在 Actions 中调用。");
                 if (++networkRequests > 16) throw new InvalidOperationException("一次 Action 最多发送 16 个网络请求。");
                 using var access = CancellationTokenSource.CreateLinkedTokenSource(linked.Token, request.Network.CaptureNetworkAccess(authorizedHosts));
-                var response = ScriptNetworkBroker.Fetch(args[0], authorizedHosts, access.Token, request.Network.Record, networkOptions);
+                var response = ScriptNetworkBroker.Fetch(args[0], authorizedHosts, access.Token, request.Network.Record, networkOptions, automation);
                 access.Token.ThrowIfCancellationRequested();
                 return new(call.OperationId, call.Sequence, true, response, null);
             }

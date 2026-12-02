@@ -1,0 +1,87 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="QuickExcel" Manufacturer="QuickExcel" Version="$(Version)" ProductCode="$(ProductCode)"
+           UpgradeCode="672BAEC6-CE6F-4EBB-B6B0-C8F93BE89ABA" Scope="perUser" InstallerVersion="500" Language="2052" Codepage="936">
+    <MajorUpgrade Schedule="afterInstallExecute" MigrateFeatures="yes" DowngradeErrorMessage="已安装更新版本的 QuickExcel。" />
+    <!-- The AOT worker and third-party runtimes can change bytes without changing their own PE version. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium" />
+    <Property Id="INSTALLLEVEL" Value="1" />
+    <SetProperty Id="ADDLOCAL" Before="CostInitialize" Value="[ADDLOCAL],Desktop"
+                 Condition='ADDLOCAL AND ADDLOCAL &lt;&gt; "ALL" AND NOT (ADDLOCAL &gt;&lt; "Desktop")' />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <Property Id="ARPINSTALLLOCATION" Secure="yes" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+    <Property Id="PREVIOUSFOLDER">
+      <RegistrySearch Id="FindPrevious" Root="HKCU" Key="Software\QuickExcel\Installer" Name="Directory" Type="raw" />
+    </Property>
+    <SetProperty Id="INSTALLFOLDER" Value="[PREVIOUSFOLDER]" Before="CostInitialize" Condition="PREVIOUSFOLDER" />
+    <Property Id="OWNEDPATH">
+      <RegistrySearch Id="FindPathOwner" Root="HKCU" Key="Software\QuickExcel\Installer" Name="OwnsCliPath" Type="raw" />
+    </Property>
+    <Property Id="XLSQADVERTISED">
+      <RegistrySearch Id="FindXlsq" Root="HKCU" Key="Software\QuickExcel\Capabilities\FileAssociations" Name=".xlsq" Type="raw" />
+    </Property>
+    <Property Id="WEBVIEWMACHINE">
+      <RegistrySearch Id="MachineRuntime" Root="HKLM" Key="Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw" Bitness="always32" />
+    </Property>
+    <Property Id="WEBVIEWUSER">
+      <RegistrySearch Id="UserRuntime" Root="HKCU" Key="Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw" Bitness="always32" />
+    </Property>
+    <Launch Condition="Installed OR (WEBVIEWMACHINE AND WEBVIEWMACHINE &lt;&gt; &quot;0.0.0.0&quot;) OR (WEBVIEWUSER AND WEBVIEWUSER &lt;&gt; &quot;0.0.0.0&quot;)"
+            Message="需要 Microsoft Edge WebView2 Runtime。请先安装 https://go.microsoft.com/fwlink/p/?LinkId=2124703 后重试。" />
+    <Launch Condition="VersionNT64" Message="QuickExcel 需要 64 位 Windows。" />
+    <Icon Id="ProductIcon" SourceFile="$(Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="Programs" Name="Programs"><Directory Id="INSTALLFOLDER" Name="QuickExcel" /></Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="InstallRegistration" Guid="03F4292F-9226-43FC-8CAC-E33FED740BD1">
+        <RegistryValue Root="HKCU" Key="Software\QuickExcel\Installer" Name="Directory" Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
+        <RegistryKey Root="HKCU" Key="Software\QuickExcel\Capabilities\FileAssociations" ForceCreateOnInstall="yes" />
+        <Shortcut Id="QuickExcelStart" Directory="ProgramMenuFolder" Name="QuickExcel" Target="[INSTALLFOLDER]quickxl.exe" WorkingDirectory="INSTALLFOLDER" Icon="ProductIcon" />
+      </Component>
+      <Component Id="XlsqType" Guid="EE74BF73-4C81-4626-BDB2-9CFA86EF2156">
+        <RegistryKey Root="HKCU" Key="Software\Classes\QuickExcel.xlsq">
+          <RegistryValue Type="string" Value="QuickExcel XLSQ" KeyPath="yes" />
+          <RegistryValue Key="DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]Assets\QuickExcel-XLSQ.ico&quot;,0" />
+          <RegistryValue Key="shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]quickxl.exe&quot; &quot;%1&quot;" />
+        </RegistryKey>
+      </Component>
+      <Component Id="XlsqAdvertisement" Guid="3CAE2381-490E-4256-8D8F-ACD4187E7147" Transitive="yes"
+                 Condition='NOT PREVIOUSFOLDER OR XLSQADVERTISED = "QuickExcel.xlsq" OR (Installed AND !Xlsq = 2)'>
+        <RegistryValue Root="HKCU" Key="Software\QuickExcel\Installer" Name="XlsqAdvertised" Value="1" Type="integer" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\QuickExcel\Capabilities\FileAssociations" Name=".xlsq" Value="QuickExcel.xlsq" Type="string" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.xlsq\OpenWithProgids" Name="QuickExcel.xlsq" Value="" Type="string" />
+      </Component>
+      <Component Id="Capabilities" Guid="D0217B6F-6792-4E37-A99A-49C1FA8CC2E6">
+        <RegistryValue Root="HKCU" Key="Software\RegisteredApplications" Name="QuickExcel" Value="Software\QuickExcel\Capabilities" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\QuickExcel\Capabilities" Name="ApplicationName" Value="QuickExcel" Type="string" />
+        <RegistryValue Root="HKCU" Key="Software\QuickExcel\Capabilities" Name="ApplicationDescription" Value="QuickExcel 工作簿与 CSV 文件" Type="string" />
+      </Component>
+      <Component Id="CliPath" Guid="18A698E0-D21D-4142-AB21-CA3140280F17" Transitive="yes" Condition="ADDCLIPATH">
+        <RegistryValue Root="HKCU" Key="Software\QuickExcel\Installer" Name="OwnsCliPath" Value="1" Type="integer" KeyPath="yes" />
+        <Environment Id="UserCliPath" Name="Path" Action="set" Part="last" Value="[INSTALLFOLDER]bin" System="no" />
+      </Component>
+    </DirectoryRef>
+    <Feature Id="Desktop" Title="QuickExcel 桌面程序" Description="安装桌面程序、运行时和隔离 Worker。" Level="1" AllowAbsent="no" ConfigurableDirectory="INSTALLFOLDER">
+      <ComponentGroupRef Id="DesktopFiles" /><ComponentRef Id="InstallRegistration" /><ComponentRef Id="Capabilities" />
+    </Feature>
+    <Feature Id="Xlsq" Title="将 QuickExcel 注册为 XLSQ 打开程序" Level="1"><ComponentRef Id="XlsqType" /><ComponentRef Id="XlsqAdvertisement" /></Feature>
+    <Feature Id="Cli" Title="命令行工具" Description="安装 bin\quickxl-cli.exe，并加入当前用户的 Path。" Level="2">
+      <ComponentGroupRef Id="CliFiles" /><ComponentRef Id="CliPath" />
+    </Feature>
+    <Binary Id="InstallerChecks" SourceFile="$(Checks)" />
+    <CustomAction Id="CheckUserPath" BinaryRef="InstallerChecks" DllEntry="CheckUserPath" Execute="immediate" Return="check" />
+    <CustomAction Id="CheckRunning" BinaryRef="InstallerChecks" DllEntry="CheckRunning" Execute="immediate" Return="check" />
+    <CustomAction Id="RequireDesktop" Error="QuickExcel desktop and the shared runtime are required. To uninstall QuickExcel, remove the entire product." />
+    <InstallExecuteSequence>
+      <Custom Action="CheckUserPath" Before="CostFinalize" />
+      <Custom Action="RequireDesktop" After="MigrateFeatureStates" Condition='&amp;Desktop = 2 AND REMOVE &lt;&gt; "ALL"' />
+      <Custom Action="CheckRunning" Before="InstallValidate" />
+    </InstallExecuteSequence>
+    <ui:WixUI Id="WixUI_FeatureTree" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(LicenseRtf)" />
+  </Package>
+</Wix>

@@ -240,6 +240,14 @@ internal static class PackageIO
             validate(temp);
             cancellationToken.ThrowIfCancellationRequested();
             if (commit is not null) { commit(temp, expected); return; }
+            if (expected is { Sha256: null })
+            {
+                // A competing creator can appear after validation. The rename itself
+                // must enforce create-only, including when the destination now exists.
+                try { File.Move(temp, fullPath, overwrite: false); }
+                catch (IOException) when (File.Exists(fullPath)) { throw new QuickExcel.Core.WorkbookFileConflictException(); }
+                return;
+            }
             if (expected is not null) FileVersions.Require(fullPath, expected);
             if (File.Exists(fullPath)) File.Replace(temp, fullPath, null);
             else File.Move(temp, fullPath);

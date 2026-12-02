@@ -102,7 +102,7 @@ declare namespace QuickExcel {
     readonly type: "file";
     open(): Promise<BufferedFileStream>;
     open(options: { buffering: "stream" }): Promise<StreamingFileStream>;
-    openWorkbook(): Promise<SelectedWorkbook>;
+    openWorkbook(readonly?: boolean): Promise<SelectedWorkbook>;
   }
 
   interface DirectoryHandle extends FsHandle {
@@ -122,6 +122,8 @@ declare namespace QuickExcel {
 - 删除只接受父目录句柄加子项名，须有 `allowDelete`。默认能删文件或空目录，非空目录须显式给出 `{ recursive: true }`。没有删除所选根或从单独选中的文件反查父目录的接口。`release()` 释放这个句柄，已打开的流和已取得的子句柄分别管理；所有授权随 Action 统一到期。
 
 ## 读写 XLSX 和 XLSQ 工作簿
+
+从 11.0.0 起，可用 `const book = await file.openWorkbook(true)` 打开已有 XLSX/XLSQ 的只读快照。文件需要读权限，读取完成即释放源文件句柄。其他程序随后可更名、替换或写入原文件；当前快照继续返回打开时的内容。写入快照会得到 `PermissionDenied`。可对另一可写文件调用 `saveAs`；`close()` 或 `abort()` 释放快照。省略参数或传入 `false` 沿用原有打开方式。
 
 从 9.1.0 起，Windows 上的 v4 Action 可对选择器返回的文件调用 `await file.openWorkbook()`。已有工作簿用 `fileMode: "open"`，导入申请 `"r"`，原地编辑申请 `"rw"`。导出新工作簿或覆盖用户确认的目标时用 `fileMode: "create"` 和 `fileAccess: "w"`。新工作簿有一张名为 `Sheet1` 的工作表，格式由文件名的 `.xlsx` 或 `.xlsq` 扩展名决定。保留已有内容的打开方式需要读权限。
 
