@@ -12,7 +12,8 @@ namespace QuickExcel.Desktop.Avalonia;
 internal static class AutomationCommand
 {
     private const string Help = """
-        quickxl-cli run INPUT.xlsx --script ACTION.js --out NEW.xlsx
+        quickxl-cli run INPUT.xlsx --script ACTION.js [--out NEW.xlsx]
+          Without --out, call await workbook.saveAs("name.xlsx") to save beside INPUT.xlsx.
         quickxl-cli batch INPUT_DIR --script ACTION.js --out-dir EXISTING_DIR [--pattern "*.xlsx"]
         Both commands accept [--report NEW.jsonl] [--permissions network,fs]
           network requires one or more --allow-host HOST options
@@ -40,13 +41,14 @@ internal static class AutomationCommand
             foreach (var file in job.Files)
             {
                 if (cancellation.IsCancellationRequested) break;
-                var access = new AutomationActionAccess(job.Scope);
+                var access = new AutomationActionAccess(job.Scope, file.Input, file.Output);
                 string status = "ok", stage = "OpenFailed";
                 string? error = null;
                 try
                 {
                     ProcessFile(file, job, access, settings.ScriptNetwork, cancellation.Token, ref stage);
                     published++;
+                    if (file.Output is null) Console.Error.WriteLine($"Published {access.OutputPath}");
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
@@ -66,13 +68,13 @@ internal static class AutomationCommand
                 }
                 var row = new JsonObject
                 {
-                    ["input"] = file.Input, ["output"] = file.Output, ["status"] = status,
+                    ["input"] = file.Input, ["output"] = access.OutputPath, ["status"] = status,
                     ["workbookPublished"] = status == "ok", ["fileEffects"] = access.FileEffects,
                     ["httpEffects"] = access.HttpPossiblySent ? "possiblySent" : "none"
                 };
                 if (error is not null) row["errorCode"] = error;
                 report?.WriteLine(row.ToJsonString());
-                if (status == "ok") job.Scope?.ProtectExisting(file.Output);
+                if (status == "ok") job.Scope?.ProtectExisting(access.OutputPath!);
             }
             Console.WriteLine($"selected={job.Files.Length} published={published} failed={failed} cancelled={cancellation.IsCancellationRequested}");
             return cancellation.IsCancellationRequested ? 3 : failed == 0 ? 0 : 1;
@@ -98,7 +100,7 @@ internal static class AutomationCommand
         ScriptNetworkOptions network, CancellationToken token, ref string stage)
     {
         if (File.Exists(file.Output) || Directory.Exists(file.Output)) throw new WorkbookFileConflictException();
-        TypedWorkbookStorage.CheckDirectoryWriteAccess(file.Output);
+        TypedWorkbookStorage.CheckDirectoryWriteAccess(file.Output ?? file.Input);
         var storage = new TypedWorkbookStorage();
         TypedWorkbookStorage.CheckWriteAccess(file.Input);
         using var input = storage.AcquireReadOnlyFile(file.Input);
@@ -121,15 +123,19 @@ internal static class AutomationCommand
             foreach (var line in document.Session.ConsoleEntries) Console.Error.WriteLine(line.Text);
         }
         stage = "SaveFailed";
-        if (!ReferenceEquals(document.Snapshot.ScriptModules, job.Modules))
+        var output = access.OutputPath ?? throw new InvalidOperationException("Without --out, call await workbook.saveAs(\"name.xlsx\").");
+        if (File.Exists(output) || Directory.Exists(output)) throw new WorkbookFileConflictException();
+        var saved = access.OutputSnapshot ?? document.Snapshot;
+        if (!ReferenceEquals(saved.ScriptModules, job.Modules))
             throw new InvalidOperationException("Changes to script modules or bindings require XLSQ.");
+        // Calculate exactly the workbook captured by saveAs, including edits made before the call.
+        using var result = new WorkbookDocument(saved.WithScriptModules(snapshot.ScriptModules),
+            new(storage, new WorkbookCalculator(new ScriptWorkerRuntimeFactory())));
         stage = "CalculationFailed";
-        if (!document.Calculate(token, forceFull: true) || document.Snapshot.Sheets.Any(s => s.Cells.Values.Any(c =>
+        if (!result.Calculate(token, forceFull: true) || result.Snapshot.Sheets.Any(s => s.Cells.Values.Any(c =>
             c.Content.Kind == CellContentKind.Formula && c.Calculation?.State is not (CalculationState.Fresh or CalculationState.Error))))
             throw new InvalidOperationException("Workbook calculation did not complete.");
         stage = "SaveFailed";
-        // Detach only the temporary binding. Keep file state, virtual files and localStorage
-        // so the regular XLSX writer can reject unrepresentable changes before publishing.
-        storage.SaveChecked(file.Output, document.Snapshot.WithScriptModules(snapshot.ScriptModules), false, new(null), token);
+        storage.SaveChecked(output, result.Snapshot, false, new(null), token);
     }
 }

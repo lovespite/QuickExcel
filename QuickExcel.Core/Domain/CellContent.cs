@@ -23,6 +23,7 @@ public sealed record CellContent
     /// <summary>Zero denotes the default style; the workbook will own the style table.</summary>
     public int StyleId { get; }
     public RichCellText? RichText { get; }
+    public WorksheetPhoneticProperties? PhoneticProperties { get; init; }
     /// <summary>Dynamic array evaluation is distinct from legacy scalar/implicit-intersection formulas.</summary>
     public bool DynamicArray { get; }
     public CellValue LiteralValue => Kind == CellContentKind.Literal ? _literal
@@ -35,7 +36,7 @@ public sealed record CellContent
 
     public static CellContent FromRichText(RichCellText text, int styleId = 0) =>
         new(CellContentKind.Literal, CellValue.FromText(text.Text), null, styleId, text);
-    public CellContent WithStyle(int styleId) => new(Kind, _literal, _formula, styleId, RichText, DynamicArray);
+    public CellContent WithStyle(int styleId) => new(Kind, _literal, _formula, styleId, RichText, DynamicArray) { PhoneticProperties = PhoneticProperties };
     public CellContent WithFormula(string formula) => FromFormula(formula, StyleId, DynamicArray);
 
     public static CellContent FromFormula(string formulaText, int styleId = 0, bool dynamicArray = false)

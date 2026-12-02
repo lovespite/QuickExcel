@@ -86,6 +86,7 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
             return Select(a[0], method == "selectDirectory");
         }
         if (method == "beginSaveAs") return BeginSaveAs();
+        if (method == "saveOutputAs") { SaveOutputAs(a); return null; }
         var id = a[0].GetString()!;
         if (method == "next") return Next(id);
         if (method == "endEntries") { if (_cursors.Remove(id, out var c)) c.Dispose(); return null; }

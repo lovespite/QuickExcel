@@ -156,7 +156,10 @@ public sealed class TypeScriptCompilerTests
               await file.openWorkbook("true");
               const copy: Promise<void> = workbook.saveAs(file, "xlsx");
               await copy;
+              await workbook.saveAs("report.xlsx");
               await selected.saveAs(file, "xlsq");
+              // @ts-expect-error Only the active CLI workbook may choose the job output by filename.
+              await selected.saveAs("report.xlsx");
               // @ts-expect-error Only XLSX and XLSQ are available.
               await workbook.saveAs(file, "csv");
               // @ts-expect-error A destination must be a FileHandle.

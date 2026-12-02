@@ -42,7 +42,10 @@ public sealed class RichCellText : IEquatable<RichCellText>
     public override int GetHashCode() { var hash = new HashCode(); foreach (var run in Runs) hash.Add(run); return hash.ToHashCode(); }
 }
 
-public sealed record CellHyperlink(string? Target, string? Location = null, string? Display = null, string? Tooltip = null);
+public sealed record CellHyperlink(string? Target, string? Location = null, string? Display = null, string? Tooltip = null)
+{
+    public Guid? RevisionId { get; init; }
+}
 public sealed record CellNote(string Author, RichCellText Text);
 
 /// <summary>Imported cell attachments. VML is an opaque, validated note-only drawing with fixed coordinates.</summary>

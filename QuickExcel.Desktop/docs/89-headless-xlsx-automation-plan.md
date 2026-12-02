@@ -1,6 +1,6 @@
 # QuickExcel 无人值守 XLSX 批处理与 Windows MSI
 
-2026-12-02 · Windows x64，QuickExcel 11.0.0。
+2026-12-02 · Windows x64，QuickExcel 11.1.0。
 
 ## 目标与调用方式
 
@@ -9,6 +9,9 @@
 ```powershell
 # 单文件。脚本只操作传入的工作簿，无需额外权限
 quickxl-cli run "D:\收件\销售.xlsx" --script "D:\规则\清洗.js" --out "D:\结果\销售.xlsx"
+
+# 单文件。脚本调用 workbook.saveAs(fileName)，将结果保存到模板所在目录
+quickxl-cli run "D:\核查\模板.xlsx" --script "D:\规则\merge-records.js" --permissions fs --safe-scope "D:\核查"
 
 # 批处理。对每个输入使用同一份脚本，生成同名 XLSX
 quickxl-cli batch "D:\收件" --pattern "*.xlsx" --script "D:\规则\清洗.js" --out-dir "D:\结果" --report "D:\日志\本次.jsonl"
@@ -19,7 +22,7 @@ quickxl-cli run "D:\收件\销售.xlsx" --script "D:\规则\补全.js" --out "D:
 
 | 参数 | 行为 |
 | --- | --- |
-| `run <输入.xlsx> --script <文件.js> --out <输出.xlsx>` | 处理一份工作簿。输入与输出必须不同，输出文件必须尚不存在。 |
+| `run <输入.xlsx> --script <文件.js> [--out <输出.xlsx>]` | 省略 `--out` 时，在脚本中调用 `await workbook.saveAs(study + ".xlsx")`。CLI 在输入目录原子发布，目标已存在则报冲突。指定 `--out` 时使用指定路径。 |
 | `batch <输入目录> --script <文件.js> --out-dir <输出目录>` | 首版仅处理输入目录的直接子文件。默认匹配 `*.xlsx`，跳过 Excel 的 `~$` 临时文件。输出目录与输入目录分开。 |
 | `--pattern <文件名模式>` | 仅用于 `batch`，在 XLSX 输入中按文件名筛选，例如 `销售-*.xlsx`。 |
 | `--permissions <列表>` | 逗号分隔，可取 `network`、`fs` 或两者。省略表示零项额外权限。未知权限和空项属于参数错误。 |
@@ -54,6 +57,17 @@ export function main(workbook, host) {
   workbook.getActiveCell().setValue("已核对");
 }
 ```
+
+由脚本命名时，在异步入口内直接另存：
+
+```javascript
+export async function main(workbook) {
+  const study = workbook.getWorksheet("Summary").getRange("B1").getValue();
+  await workbook.saveAs(study + ".xlsx");
+}
+```
+
+文件名必须是带 `.xlsx` 扩展名的单个文件名。CLI 保存调用时的工作簿状态，等 Action 成功结束后计算并发布。一次任务只有一个主输出，多次另存到同一目标时采用最后一次快照。显式 `--out` 或批处理的输出路径优先。Action 的返回值不参与保存。指定目标前失败时，JSONL 的 `output` 为 `null`。成功发布时可在报告中查看完整路径；脚本命名的输出也会显示在 stderr。
 
 CLI 在任务开始时读取一次脚本，固定这一批实际执行的源码。每个文件建立独立的 `DocumentSession` 和临时 Action 绑定，复用现有 JSC 隔离 Worker、工作簿对象 API 和事务。支持 `async` 入口，宿主等待返回的 Promise 完成。显式指定的外部脚本是本次执行对象，打开输入文件不会自动授权其中的代码。执行仍受任务运行账户的脚本禁用、引擎和信任策略约束。任何需要额外人工确认的请求均返回错误，计划任务可以直接结束。[Action 入口与脚本禁用策略](80-script-entrypoints-and-editor.md) · [Worker 发布边界](84-native-aot-and-trimming.md)
 

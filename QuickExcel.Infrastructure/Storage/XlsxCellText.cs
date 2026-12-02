@@ -7,23 +7,38 @@ using static QuickExcel.Storage.XlsxPackage;
 
 namespace QuickExcel.Storage;
 
-internal sealed record XlsxTextValue(string Text, RichCellText? Rich = null);
+internal sealed record XlsxTextValue(string Text, RichCellText? Rich = null, WorksheetPhoneticProperties? Phonetic = null);
 
 internal sealed class XlsxCellText
 {
     private readonly XlsxPackage _package;
+    private readonly string _workbook;
+    private readonly Dictionary<string, WorksheetPhoneticProperties> _preferences = [];
     private readonly XlsxColors _colors;
+    internal XlsxColors Colors => _colors;
     public XlsxCellText(XlsxPackage package, string workbook)
     {
         _package = package;
+        _workbook = workbook;
         var styles = package.RelatedByType(workbook, "styles");
         _colors = new(package, workbook, styles is null ? new XElement(Main + "styleSheet") : package.XmlPart(styles).Root!, styles ?? workbook);
     }
     public XlsxTextValue Read(XElement root, string path)
     {
         _package.Shape(root, "t r rPh phoneticPr", "", path);
-        if (root.Elements(Main + "rPh").Any() || root.Element(Main + "phoneticPr") is not null)
+        WorksheetPhoneticProperties? preference = null;
+        if (root.Elements(Main + "rPh").Any() || root.Elements(Main + "phoneticPr").Skip(1).Any() ||
+            root.Name == Main + "text" && root.Element(Main + "phoneticPr") is not null)
             _package.Loss($"{path}: 拼音文本未建模", "text/phonetic", path, root);
+        else if (root.Element(Main + "phoneticPr") is { } properties)
+        {
+            var key = properties.ToString(SaveOptions.DisableFormatting);
+            if (!_preferences.TryGetValue(key, out preference))
+            {
+                preference = XlsxOfficeMetadata.ReadFontPreference(_package, _workbook, path, properties);
+                if (preference is not null) _preferences.Add(key, preference);
+            }
+        }
         string Text(XElement t)
         {
             if (t.HasElements || t.Attributes().Any(a => !a.IsNamespaceDeclaration && a.Name != XNamespace.Xml + "space"))
@@ -34,7 +49,7 @@ internal sealed class XlsxCellText
         {
             if (root.Elements(Main + "t").Count() > 1) throw new InvalidDataException("文本包含重复内容。");
             var value = root.Element(Main + "t") is { } t ? Text(t) : "";
-            WorkbookLimits.ValidateText(value); return new(value);
+            WorkbookLimits.ValidateText(value); return new(value, Phonetic: preference);
         }
         if (root.Element(Main + "t") is not null) throw new InvalidDataException("文本同时包含普通内容和富文本分段。");
         var runs = new List<TextRun>();
@@ -71,7 +86,7 @@ internal sealed class XlsxCellText
             }
             runs.Add(new(Text(run.Element(Main + "t")!), font));
         }
-        var rich = new RichCellText(runs); return new(rich.Text, rich);
+        var rich = new RichCellText(runs); return new(rich.Text, rich, preference);
     }
 
     public static XElement Write(XName name, RichCellText rich) => new(name, rich.Runs.Select(run =>

@@ -44,6 +44,7 @@ public sealed record CellSnapshot
 /// <summary>Value-only style definition. Alignment and border integer values match the storage adapter's supported enums.</summary>
 public sealed record StyleDefinition
 {
+    public bool QuotePrefix { get; init; }
     public bool Locked { get; init; } = true;
     public bool FormulaHidden { get; init; }
     public int NumberFormatId { get; init; }
@@ -100,6 +101,7 @@ public sealed record RowMetadata
 }
 public sealed record ColumnMetadata(double? Width = null, bool Hidden = false, int StyleId = 0)
 {
+    public bool BestFit { get; init; }
     public int OutlineLevel { get; init; }
     public bool Collapsed { get; init; }
 }
@@ -200,6 +202,15 @@ public sealed class WorksheetSnapshot
         Printing = printing ?? new(); Printing.Validate();
         Annotations = annotations ?? new();
         Data = data ?? new();
+        var previousColumn = WorkbookLimits.MaxColumns;
+        foreach (var band in Data.ExcelColumnBands)
+        {
+            if (band.First <= previousColumn || band.Last < band.First || band.Last > PrintRange.MaxColumns ||
+                band.Format.StyleId < 0 || band.Format.OutlineLevel is < 0 or > 7)
+                throw new ArgumentException("Invalid external Excel column format range.", nameof(data));
+            WorkbookLimits.ValidateDimension(band.Format.Width, nameof(data));
+            previousColumn = band.Last;
+        }
         if (Data.DefaultRowDescent is { } defaultDescent && (!double.IsFinite(defaultDescent) || defaultDescent < 0))
             throw new ArgumentException("Default row descent must be finite and nonnegative.", nameof(data));
         if (Data.IgnoredErrors.IsDefault || Data.IgnoredErrors.Length > 4096 || Data.IgnoredErrors.Any(e => e is null))
@@ -338,7 +349,7 @@ public sealed class WorkbookSnapshot
         {
             if (sheet.Cells.Values.Any(cell => cell.Content.StyleId >= Styles.Length) ||
                 sheet.Rows.Values.Any(row => row.StyleId >= Styles.Length) ||
-                sheet.Columns.Values.Any(column => column.StyleId >= Styles.Length))
+                sheet.Columns.Values.Any(column => column.StyleId >= Styles.Length) || sheet.Data.ExcelColumnBands.Any(b => b.Format.StyleId >= Styles.Length))
                 throw new ArgumentException("A style reference is outside the workbook style table.", nameof(styles));
         }
         DocumentId = documentId;

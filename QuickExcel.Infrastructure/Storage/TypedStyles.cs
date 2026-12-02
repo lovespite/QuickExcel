@@ -66,7 +66,7 @@ internal static class TypedStyles
         {
             using var sourceRange = package.SourceRange(path, "cellXfs[" + result.Count + "]");
             if (result.Count >= WorkbookLimits.MaxStyles) throw new InvalidDataException($"样式数量超过 {WorkbookLimits.MaxStyles}。");
-            package.Shape(xf, "alignment protection", "numFmtId fontId fillId borderId xfId applyFont applyFill applyBorder applyAlignment applyNumberFormat applyProtection", path);
+            package.Shape(xf, "alignment protection", "numFmtId fontId fillId borderId xfId applyFont applyFill applyBorder applyAlignment applyNumberFormat applyProtection quotePrefix", path);
             if (xf.Attribute("xfId") is not null && baseStyles.Length == 0) throw new InvalidDataException("单元格引用了缺失的命名样式基表。");
             var parentId = Int((string?)xf.Attribute("xfId") ?? "0", Math.Max(0, baseStyles.Length - 1));
             var protection = (string?)xf.Attribute("applyProtection") is "0" or "false" ? baseStyles.ElementAtOrDefault(parentId)?.Element(Main + "protection") : xf.Element(Main + "protection") ?? baseStyles.ElementAtOrDefault(parentId)?.Element(Main + "protection");
@@ -104,6 +104,7 @@ internal static class TypedStyles
             string? SideColor(string name) => colors.Read(border.Element(Main + name)?.Element(Main + "color"), package, path);
             result.Add(new StyleDefinition
             {
+                QuotePrefix = Bool((string?)xf.Attribute("quotePrefix")),
                 Locked = Bool((string?)protection?.Attribute("locked") ?? "1"), FormulaHidden = Bool((string?)protection?.Attribute("hidden")),
                 NumberFormatId = formats.ContainsKey(numberId) ? 0 : numberId,
                 NumberFormatCode = formats.GetValueOrDefault(numberId),
@@ -154,6 +155,7 @@ internal static class TypedStyles
             borders.Add(new XElement(Main + "border", new XAttribute("diagonalUp", style.DiagonalUp ? 1 : 0), new XAttribute("diagonalDown", style.DiagonalDown ? 1 : 0), Side("left", style.LeftBorder, style.LeftBorderColor), Side("right", style.RightBorder, style.RightBorderColor),
                 Side("top", style.TopBorder, style.TopBorderColor), Side("bottom", style.BottomBorder, style.BottomBorderColor), Side("diagonal", style.DiagonalBorder, style.DiagonalBorderColor)));
             xfs.Add(new XElement(Main + "xf", new XAttribute("numFmtId", numFmtId), new XAttribute("fontId", index), new XAttribute("fillId", index + 2),
+                style.QuotePrefix ? new XAttribute("quotePrefix", 1) : null,
                 new XAttribute("borderId", index), new XAttribute("xfId", 0), new XAttribute("applyFont", 1), new XAttribute("applyFill", 1), new XAttribute("applyBorder", 1),
                 new XAttribute("applyNumberFormat", 1), new XAttribute("applyAlignment", 1), new XAttribute("applyProtection", 1), new XElement(Main + "alignment", new XAttribute("horizontal", Horizontal[style.Horizontal]),
                     new XAttribute("vertical", Vertical[style.Vertical]), new XAttribute("wrapText", style.WrapText ? 1 : 0),

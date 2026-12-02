@@ -24,13 +24,18 @@ internal static class XlsxAnnotations
             {
                 package.Budget.Parse(256);
                 if (links.Count >= 65530) throw new InvalidDataException("超链接数量过多。");
-                var shape = new XElement(element); shape.Attribute(Rel + "id")?.Remove(); package.Shape(shape, "", "ref location display tooltip", path);
+                var shape = new XElement(element);
+                shape.Attribute(Rel + "id")?.Remove();
+                var uid = shape.Attribute(XlsxOfficeMetadata.Revision + "uid");
+                Guid? revision = null;
+                if (uid is not null && Guid.TryParse(uid.Value, out var idValue)) { revision = idValue; uid.Remove(); }
+                package.Shape(shape, "", "ref location display tooltip", path);
                 var reference = Attr(element, "ref");
                 if (reference.Contains(':')) { package.Loss($"{path}: 多格超链接区域尚未建模", "hyperlink/range", path, element); continue; }
                 var address = Position(reference);
                 var target = element.Attribute(Rel + "id") is { } id ? package.ExternalHyperlink(path, id.Value) : null;
                 string? Text(string name) => element.Attribute(name) is { } a ? Decode(a.Value) : null;
-                if (!links.TryAdd(address, new(target, Text("location"), Text("display"), Text("tooltip")))) throw new InvalidDataException("单元格超链接重复。");
+                if (!links.TryAdd(address, new CellHyperlink(target, Text("location"), Text("display"), Text("tooltip")) { RevisionId = revision })) throw new InvalidDataException("单元格超链接重复。");
             }
         }
         if (package.RelatedByType(path, "comments") is { } comments)
@@ -97,6 +102,7 @@ internal static class XlsxAnnotations
         if (annotations.Links.IsEmpty) return;
         root.Add(new XElement(Main + "hyperlinks", annotations.Links.OrderBy(p => p.Key.Row).ThenBy(p => p.Key.Column).Select((p, i) =>
             new XElement(Main + "hyperlink", new XAttribute("ref", Reference(p.Key)),
+                p.Value.RevisionId is { } uid ? new XAttribute(XlsxOfficeMetadata.Revision + "uid", uid.ToString("B").ToUpperInvariant()) : null,
                 p.Value.Target is null ? null : new XAttribute(Rel + "id", "link" + i),
                 p.Value.Location is null ? null : new XAttribute("location", Encode(p.Value.Location)),
                 p.Value.Display is null ? null : new XAttribute("display", Encode(p.Value.Display)),

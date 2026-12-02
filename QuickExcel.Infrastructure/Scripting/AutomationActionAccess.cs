@@ -1,3 +1,4 @@
+using QuickExcel.Domain;
 using static QuickExcel.Runtime.SelectedFileSystem;
 
 namespace QuickExcel.Runtime;
@@ -24,14 +25,16 @@ public sealed class AutomationFileScope
         if (stamp is not { Directory: true }) throw new DirectoryNotFoundException(path);
         DirectoryTarget = chain.Target;
         DirectoryIdentity = stamp.Id;
-        foreach (var item in protectedPaths)
-        {
-            var parent = WorkbookIdentity(Path.GetDirectoryName(item)!) ?? throw new DirectoryNotFoundException(item);
-            if (!_reserved.TryGetValue(parent, out var names))
-                _reserved.Add(parent, names = new(StringComparer.OrdinalIgnoreCase));
-            names.Add(Path.GetFileName(item));
-            ProtectExisting(item);
-        }
+        foreach (var item in protectedPaths) Reserve(item);
+    }
+
+    internal void Reserve(string path)
+    {
+        var parent = WorkbookIdentity(Path.GetDirectoryName(path)!) ?? throw new DirectoryNotFoundException(path);
+        if (!_reserved.TryGetValue(parent, out var names))
+            _reserved.Add(parent, names = new(StringComparer.OrdinalIgnoreCase));
+        names.Add(Path.GetFileName(path));
+        ProtectExisting(path);
     }
 
     public void ProtectExisting(string path)
@@ -49,8 +52,26 @@ public sealed class AutomationFileScope
 }
 
 /// <summary>One external Action receives a fresh broker and side-effect receipt.</summary>
-public sealed class AutomationActionAccess(AutomationFileScope? scope)
+public sealed class AutomationActionAccess(AutomationFileScope? scope, string? inputPath = null, string? explicitOutput = null)
 {
+    private string? _selectedPath;
+    public string? OutputPath => explicitOutput ?? _selectedPath;
+    public WorkbookSnapshot? OutputSnapshot { get; private set; }
+
+    internal void StageOutput(string name, WorkbookSnapshot snapshot)
+    {
+        SelectedFileSystem.Name(name);
+        if (!name.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(Path.GetFileNameWithoutExtension(name)))
+            throw new UserFileError("InvalidArgument", "saveAs requires an .xlsx filename with a nonempty stem.");
+        if (inputPath is null) throw UserFileError.Unsupported();
+        var path = explicitOutput ?? Path.Combine(Path.GetDirectoryName(inputPath)!, name);
+        if (OutputPath is not null && !StringComparer.OrdinalIgnoreCase.Equals(OutputPath, path))
+            throw new UserFileError("Conflict", "The Action already selected a different output filename.");
+        if (OutputPath is null) scope?.Reserve(path);
+        _selectedPath = path;
+        OutputSnapshot = snapshot;
+    }
     internal Target? Scope => scope?.DirectoryTarget;
     internal Identity? ScopeIdentity => scope?.DirectoryIdentity;
     public string FileEffects { get; private set; } = "none";

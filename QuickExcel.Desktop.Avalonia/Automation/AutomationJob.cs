@@ -5,7 +5,7 @@ using QuickExcel.Runtime;
 
 namespace QuickExcel.Desktop.Avalonia;
 
-internal sealed record AutomationInput(string Input, string Output);
+internal sealed record AutomationInput(string Input, string? Output);
 
 internal sealed record AutomationJob(AutomationInput[] Files, ScriptModuleSet Modules, string[] Hosts,
     string? Report, AutomationFileScope? Scope)
@@ -38,14 +38,14 @@ internal sealed record AutomationJob(AutomationInput[] Files, ScriptModuleSet Mo
         var scriptPath = FilePath(Required("--script"), ".js");
         var report = options.TryGetValue("--report", out var log) ? FilePath(log, ".jsonl") : null;
         var files = batch ? Enumerate(args[1], Required("--out-dir"), options.GetValueOrDefault("--pattern", "*.xlsx"))
-            : [new AutomationInput(FilePath(args[1], ".xlsx"), FilePath(Required("--out"), ".xlsx"))];
+            : [new AutomationInput(FilePath(args[1], ".xlsx"), options.TryGetValue("--out", out var output) ? FilePath(output, ".xlsx") : null)];
         foreach (var file in files)
         {
             if (string.Equals(file.Input, file.Output, StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Input and output must differ.");
         }
         var scope = directory is null ? null : new AutomationFileScope(directory,
-            files.SelectMany(f => new[] { f.Input, f.Output }).Append(scriptPath).Concat(report is null ? [] : new[] { report }));
+            files.SelectMany(f => new[] { f.Input, f.Output }).OfType<string>().Append(scriptPath).Concat(report is null ? [] : new[] { report }));
         using var stream = File.OpenRead(scriptPath);
         if (stream.Length > 1024 * 1024) throw new InvalidDataException("Script exceeds the 1 MiB module budget.");
         using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: true);

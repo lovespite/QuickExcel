@@ -3,7 +3,7 @@ using System.Xml.Linq;
 
 namespace QuickExcel.Domain;
 
-/// <summary>Validated inert font payload used by Excel's sheet-level phonetic display preference.</summary>
+/// <summary>Validated inert font payload used by Excel's worksheet and cell phonetic display preferences.</summary>
 public sealed record WorksheetPhoneticProperties(string FontXml, string? Type = null, string? Alignment = null)
 {
     private readonly string _fontXml = Canonicalize(FontXml);

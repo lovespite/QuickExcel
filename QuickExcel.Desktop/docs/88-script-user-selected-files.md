@@ -179,6 +179,8 @@ export async function main(workbook: QuickExcel.Workbook, host: QuickExcel.Host)
 
 从 9.2.0 起，Windows v4 Action 的 `workbook` 和 `file.openWorkbook()` 返回的工作簿都有 `saveAs(file: FileHandle, type: "xlsx" | "xlsq"): Promise<void>` 方法。目标须是本次 Action 获得的可写句柄。格式由 `type` 决定，建议在选择器中提供匹配的扩展名，方便重新打开。
 
+QuickExcel 11.1.0 起，CLI 中的活动工作簿还支持 `await workbook.saveAs("项目号.xlsx")`。此调用为当前任务指定主输出，默认保存在输入模板所在目录。CLI 在 Action 成功后写入调用时的工作簿快照。仅使用此重载无需授予 `fs` 权限。[CLI 调用与输出规则](89-headless-xlsx-automation-plan.md)
+
 ```typescript
 export async function main(workbook: QuickExcel.Workbook, host: QuickExcel.Host) {
   const [target] = await host.fs.getUserSelectedFiles({

@@ -102,6 +102,12 @@ public sealed partial class JscSession
         async function saveActiveWorkbookAs(file, type) {
             if (hostWriteFailed || fileFailed) throw fsError('TransactionAborted', 'The workbook transaction has a failed write.');
             const edits = runFiles ? runFiles.edits.filter(edit => edit.path.startsWith('//xlsq/')) : [];
+            if (typeof file === 'string' && type === undefined) {
+                requireFileRound(fileRound);
+                const source = model('fs.call', { fs: 'beginSaveAs', args: [] });
+                await fileCall(fileRound, 'saveOutputAs', file, source, edits);
+                return;
+            }
             await saveWorkbookCopy(fileRound, file, type, null, edits);
         }
 

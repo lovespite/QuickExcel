@@ -255,7 +255,7 @@ public sealed class SetCellStyleCommand : DocumentCommand
                         Tint = clearColor || _patch.FontColor is not null ? null : font.Tint
                     } };
                 });
-                content = CellContent.FromRichText(new(runs), id);
+                content = CellContent.FromRichText(new(runs), id) with { PhoneticProperties = content.PhoneticProperties };
             }
             var updated = content.WithStyle(id);
             if (updated != sheet.GetCell(address.Row,address.Column)?.Content) edits.Add(new(address,updated));

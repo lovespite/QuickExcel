@@ -48,7 +48,7 @@ declare namespace QuickExcel {
     readonly values: ValueUtilities;
   }
 
-  interface Workbook extends WorkbookSaveAs {
+  interface Workbook extends ActiveWorkbookSaveAs {
     /** Virtual files in //xlsq/, //temp/ and //mem/ for the current initialization, action, event or console transaction. */
     readonly files: VirtualFiles;
   }
@@ -135,6 +135,11 @@ declare namespace QuickExcel {
      * XLSX contains the Excel workbook and its formulas. The source stays open at its original location. */
     saveAs(file: FileHandle, type: "xlsx" | "xlsq"): Promise<void>;
   }
+
+  type ActiveWorkbookSaveAs = WorkbookSaveAs & {
+    /** In quickxl-cli, capture the active workbook as the job's XLSX output. A bare filename saves beside the input unless --out is supplied. */
+    saveAs(fileName: string): Promise<void>;
+  };
 
   interface SelectedWorkbook extends WorkbookSaveAs {
     /** Synchronous worksheet, range and formatting operations on this private draft.

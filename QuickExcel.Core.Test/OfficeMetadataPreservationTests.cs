@@ -108,6 +108,34 @@ public sealed class OfficeMetadataPreservationTests : IDisposable
     }
 
     [Fact]
+    public void FullWidthColumnFormatsAndCellFontPreferencesSurviveAnEditedSave()
+    {
+        var source = Source();
+        Edit(source, "xl/worksheets/sheet1.xml", root =>
+        {
+            var data = root.Element(Main + "sheetData")!;
+            data.AddBeforeSelf(new XElement(Main + "cols", new XElement(Main + "col",
+                new XAttribute("min", 6), new XAttribute("max", 16384), new XAttribute("width", 12), new XAttribute("bestFit", 1))));
+            data.Descendants(Main + "is").Single().Add(new XElement(Main + "phoneticPr", new XAttribute("fontId", 1), new XAttribute("type", "noConversion")));
+        });
+        Edit(source, "xl/styles.xml", root => root.Element(Main + "cellXfs")!.Element(Main + "xf")!.SetAttributeValue("quotePrefix", 1));
+        var book = _storage.Open(source);
+        Assert.Empty(book.FileState!.CompatibilityIssues);
+        using var session = new DocumentSession(book);
+        session.Execute(new SetCellsCommand([new(new(book.Sheets[0].Id, 1, 0), CellContent.FromLiteral(CellValue.FromNumber(99)))]));
+        var output = Path.Combine(_folder, "wide.xlsx");
+        _storage.Save(output, session.Snapshot);
+        var reopened = _storage.Open(output);
+        Assert.Empty(reopened.FileState!.CompatibilityIssues);
+        Assert.True(reopened.Styles[0].QuotePrefix);
+        var sheet = reopened.Sheets[0];
+        Assert.Equal(WorkbookLimits.MaxColumns - 1, sheet.Columns.Keys.Max());
+        var tail = Assert.Single(sheet.Data.ExcelColumnBands);
+        Assert.Equal((WorkbookLimits.MaxColumns + 1, 16384, true), (tail.First, tail.Last, tail.Format.BestFit));
+        Assert.Equal("noConversion", sheet.GetCell(0, 0)!.Content.PhoneticProperties?.Type);
+    }
+
+    [Fact]
     public void SheetCopyRenameAndReorderKeepSettingsWithoutDuplicatingIdentity()
     {
         var book = _storage.Open(Source()); var id = book.Sheets[0].Id;

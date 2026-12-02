@@ -59,6 +59,56 @@ def test(cli, root, offline):
     run(1, *single)
     run(2, *single, "--report", report)
     assert target.read_bytes() == saved
+    named = root / "script named outputs"
+    named.mkdir()
+    named_input = named / "template.xlsx"
+    named_input.write_bytes(original)
+    named_args = ["run", named_input, "--script", script]
+    script.write_text("""export async function main(w) {
+        const cell = w.getActiveCell();
+        cell.setValue(157);
+        const save = w.saveAs("项目 42.xlsx");
+        cell.setValue(158);
+        await save;
+        return "ignored.xlsx";
+    }""", encoding="utf-8")
+    named_report = named / "named.jsonl"
+    run(0, *named_args, "--report", named_report)
+    named_output = named / "项目 42.xlsx"
+    named_receipt = json.loads(named_report.read_text("utf-8"))
+    assert named_receipt["output"] == str(named_output) and named_receipt["workbookPublished"]
+    assert named_receipt["fileEffects"] == "none"
+    with ZipFile(named_output) as result:
+        assert b">157<" in result.read("xl/worksheets/sheet1.xml")
+    named_bytes = named_output.read_bytes()
+    run(1, *named_args)
+    assert named_output.read_bytes() == named_bytes
+    override = output / "override.xlsx"
+    run(0, *named_args, "--out", override)
+    with ZipFile(override) as result:
+        assert b">157<" in result.read("xl/worksheets/sheet1.xml")
+    for value in [None, 42, "../outside.xlsx", "CON.xlsx", "template.xlsx", "wrong.csv"]:
+        script.write_text("export async function main(w) {await w.saveAs(" + json.dumps(value) + ");}", encoding="utf-8")
+        run(1, *named_args)
+    for body in ['return "ignored.xlsx";', 'await w.saveAs("rollback.xlsx"); throw Error("fail");',
+                 'await w.saveAs("one.xlsx"); await w.saveAs("two.xlsx");',
+                 'w.files.writeText("//xlsq/data.txt","keep"); await w.saveAs("incompatible.xlsx");']:
+        script.write_text("export async function main(w) {" + body + "}", encoding="utf-8")
+        run(1, *named_args)
+    assert named_input.read_bytes() == original
+    assert list(sorted(p.name for p in named.glob("*.xlsx"))) == ["template.xlsx", "项目 42.xlsx"]
+    script.write_text("""export async function main(w, h) {
+        await w.saveAs("latest.xlsx");
+        const dir = await h.fs.getScopeDirectory();
+        const target = await dir.getFile("latest.xlsx", {fileMode:"create", fileAccess:"w"});
+        try { await target.open(); throw Error("unprotected output"); }
+        catch (e) { if (e.code !== "PermissionDenied") throw e; }
+        w.getActiveCell().setValue(159);
+        await w.saveAs("latest.xlsx");
+    }""", encoding="utf-8")
+    run(0, *named_args, "--permissions", "fs", "--safe-scope", named)
+    with ZipFile(named / "latest.xlsx") as result:
+        assert b">159<" in result.read("xl/worksheets/sheet1.xml")
     for options in [["--permissions", "network"], ["--permissions", "fs", "--safe-scope", root.anchor],
                     ["--allow-host", "example.com"], ["--permissions", "network,", "--allow-host", "example.com"],
                     ["--permissions", "network", "--allow-host", "https://example.com"]]:

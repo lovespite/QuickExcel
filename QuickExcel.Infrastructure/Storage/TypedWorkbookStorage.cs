@@ -24,7 +24,8 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
     private static readonly string[] Features = ["typed-workbook", "stable-sheet-ids", "script-modules"];
     private static bool HasExtendedErrors(WorkbookSnapshot snapshot) => snapshot.Sheets.Any(s => s.Cells.Values.Any(c => c.Value is { Kind: CellValueKind.Error, ErrorCode: CellErrorCode.Calculation or CellErrorCode.Spill }));
     private static bool HasExcelMetadata(WorkbookSnapshot snapshot) => snapshot.Sheets.Any(s =>
-        s.Data.DefaultRowDescent is not null || s.Data.PhoneticProperties is not null || !s.Data.IgnoredErrors.IsEmpty || s.Rows.Values.Any(r => r.Descent is not null));
+        s.Data.DefaultRowDescent is not null || s.Data.PhoneticProperties is not null || !s.Data.IgnoredErrors.IsEmpty || !s.Data.ExcelColumnBands.IsEmpty ||
+        s.Rows.Values.Any(r => r.Descent is not null) || s.Cells.Values.Any(c => c.Content.PhoneticProperties is not null));
     public WorkbookSnapshot Open(string path) => Open(path, CancellationToken.None);
     public WorkbookSnapshot Open(string path, CancellationToken cancellationToken)
     {
@@ -504,7 +505,8 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
             {
                 var value = pair.Value.Value;
                 if (value.Kind == CellValueKind.Error && value.ErrorCode is CellErrorCode.Script or CellErrorCode.Cycle) value = CellValue.FromError(CellErrorCode.Value);
-                return new CellSnapshot(pair.Value.Content.RichText is { } rich ? CellContent.FromRichText(rich, pair.Value.Content.StyleId) : CellContent.FromLiteral(value, pair.Value.Content.StyleId));
+                var content = pair.Value.Content.RichText is { } rich ? CellContent.FromRichText(rich, pair.Value.Content.StyleId) : CellContent.FromLiteral(value, pair.Value.Content.StyleId);
+                return new CellSnapshot(content with { PhoneticProperties = pair.Value.Content.PhoneticProperties });
             })).WithData(sheet.Data with { Pivots=[] }));
             if (!ContentEquals(snapshot.WithDefinedNames([]).WithSheets(expectedSheets), read.Snapshot, allowRowHeightRounding: true)) throw new InvalidDataException(MessageText.Get("导出后类型/结构校验未通过。"));
         }, CancellationToken.None);

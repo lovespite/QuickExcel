@@ -45,6 +45,25 @@ internal sealed partial class ScriptUserFiles
         return id;
     }
 
+    private static WorkbookSnapshot CaptureCopy(Func<ImmutableArray<VirtualFileEdit>, WorkbookSnapshot> capture, JsonElement fileEdits)
+    {
+        if (fileEdits.ValueKind != JsonValueKind.Array) throw UserFileError.Invalid();
+        if (fileEdits.GetArrayLength() > VirtualFileProtocol.MaxEntries) throw UserFileError.Limit();
+        var edits = fileEdits.Deserialize(WorkerProtocol.TypeInfo<VirtualEdit[]>()) ?? throw UserFileError.Invalid();
+        VirtualFileProtocol.ValidateEdits(edits);
+        if (edits.Any(e => !e.Path.StartsWith("//xlsq/", StringComparison.Ordinal))) throw UserFileError.Invalid();
+        return capture(ScriptWorkerActionExecutor.DecodeFileEdits(edits));
+    }
+
+    private void SaveOutputAs(JsonElement args)
+    {
+        if (automation is null) throw new UserFileError("UnsupportedApi", "Saving by filename requires quickxl-cli.");
+        if (args.GetArrayLength() != 3 || args[0].GetString() is not { } name ||
+            args[1].GetString() is not { } source || !_pendingCopies.Remove(source, out var capture))
+            throw UserFileError.Invalid();
+        automation.StageOutput(name, CaptureCopy(capture, args[2]));
+    }
+
     private void SaveAs(string targetId, JsonElement args)
     {
         if (args.GetArrayLength() != 4 || args[1].GetString() is not ("xlsx" or "xlsq") ||
@@ -60,11 +79,7 @@ internal sealed partial class ScriptUserFiles
         WorkbookSnapshot snapshot;
         if (capture is not null)
         {
-            if (args[3].GetArrayLength() > VirtualFileProtocol.MaxEntries) throw UserFileError.Limit();
-            var edits = args[3].Deserialize(WorkerProtocol.TypeInfo<VirtualEdit[]>()) ?? throw UserFileError.Invalid();
-            VirtualFileProtocol.ValidateEdits(edits);
-            if (edits.Any(e => !e.Path.StartsWith("//xlsq/", StringComparison.Ordinal))) throw UserFileError.Invalid();
-            snapshot = capture(ScriptWorkerActionExecutor.DecodeFileEdits(edits));
+            snapshot = CaptureCopy(capture, args[3]);
         }
         else
         {

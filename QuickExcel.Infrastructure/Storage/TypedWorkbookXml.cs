@@ -34,6 +34,7 @@ internal static class TypedWorkbookXml
         if (root.Name != Main + "workbook") throw new InvalidDataException("无效工作簿。");
         if (root.Elements(Main + "workbookPr").Count() > 1) throw new InvalidDataException("工作簿属性重复。");
         var textCompatibility = XlsxTextCompatibility.Read(package, root, workbookPart);
+        ReadCalculationChain(package, workbookPart);
         package.Shape(XlsxTextCompatibility.Shape(root), "workbookPr bookViews sheets definedNames calcPr pivotCaches", "conformance", workbookPart);
         if ((string?)root.Attribute("conformance") is { } conformance && conformance != (package.IsStrict ? "strict" : "transitional"))
             throw new InvalidDataException("工作簿一致性类别与命名空间不一致。");
@@ -102,17 +103,23 @@ internal static class TypedWorkbookXml
             var firstPreserved = preservedFormulas.Count;
             var rows = new Dictionary<int, RowMetadata>();
             var columns = new Dictionary<int, ColumnMetadata>();
+            var excelBands = new List<ExcelColumnBand>();
             foreach (var column in sheet.Element(Main + "cols")?.Elements(Main + "col") ?? [])
             {
                 package.SetReadContext(path, "columns:" + (string?)column.Attribute("min") + ":" + (string?)column.Attribute("max"), "worksheet/column");
-                package.Shape(column, "", "min max width hidden style customWidth outlineLevel collapsed", path);
-                var min = Int(Attr(column, "min"), WorkbookLimits.MaxColumns);
-                var max = Int(Attr(column, "max"), WorkbookLimits.MaxColumns);
+                package.Shape(column, "", "min max width hidden style customWidth bestFit outlineLevel collapsed", path);
+                var min = Int(Attr(column, "min"), PrintRange.MaxColumns);
+                var max = Int(Attr(column, "max"), PrintRange.MaxColumns);
                 if (min == 0 || max < min) throw new InvalidDataException("列范围无效。");
                 var metadata = new ColumnMetadata(OptionalDouble(column.Attribute("width")), Bool((string?)column.Attribute("hidden")), Style(column, "style", styles.Count))
-                { OutlineLevel = Int((string?)column.Attribute("outlineLevel") ?? "0", 7), Collapsed = Bool((string?)column.Attribute("collapsed")) };
+                { OutlineLevel = Int((string?)column.Attribute("outlineLevel") ?? "0", 7), Collapsed = Bool((string?)column.Attribute("collapsed")), BestFit = Bool((string?)column.Attribute("bestFit")) };
                 if (column.Attribute("style") is not null) package.RegisterSharedUsage(stylesPart, "cellXfs[" + metadata.StyleId + "]", path, $"columns:{min}:{max}");
-                for (var col = min - 1; col < max; col++)
+                if (max > WorkbookLimits.MaxColumns)
+                {
+                    budget.Parse(96);
+                    excelBands.Add(new(Math.Max(WorkbookLimits.MaxColumns + 1, min), max, metadata));
+                }
+                for (var col = min - 1; col < Math.Min(max, WorkbookLimits.MaxColumns); col++)
                 {
                     budget.Parse(96);
                     if (!columns.TryAdd(col, metadata)) throw new InvalidDataException("列定义重叠。");
@@ -145,7 +152,7 @@ internal static class TypedWorkbookXml
                         package.Loss("单元格元数据未能绑定到支持的动态数组属性。", "cell/metadata", path, element);
                     var style = element.Attribute("s") is not null ? Style(element, "s", styles.Count)
                         : rowMetadata.ApplyStyle ? rowMetadata.StyleId : columns.GetValueOrDefault(position.Column)?.StyleId ?? 0;
-                    var value = Value(element, strings, package, path, textReader, dateSystem, out var richText);
+                    var value = Value(element, strings, package, path, textReader, dateSystem, out var text);
                     value = XlsxRichErrors.Apply(element, value, richErrors, package, path);
                     var blockedSpill = XlsxRichErrors.SpillExtent(element, richErrors);
                     if (package.HasSharedLocations)
@@ -223,8 +230,12 @@ internal static class TypedWorkbookXml
                         cell = new(CellContent.FromFormula(XlsxStructuredFormula.Read("=" + expression.TrimStart('=')), style, dynamicArray),
                             new CellCalculation(element.Element(Main + "v") is null ? null : value, CalculationState.Stale, 0, 0, 0, blockedSpill: blockedSpill));
                     }
-                    else cell = new(richText is null ? CellContent.FromLiteral(value, style) : CellContent.FromRichText(richText, style),
-                        blockedSpill is null ? null : new(value, CalculationState.Stale, 0, 0, 0, blockedSpill: blockedSpill));
+                    else
+                    {
+                        var content = text?.Rich is { } rich ? CellContent.FromRichText(rich, style) : CellContent.FromLiteral(value, style);
+                        if (text?.Phonetic is { } preference) content = content with { PhoneticProperties = preference };
+                        cell = new(content, blockedSpill is null ? null : new(value, CalculationState.Stale, 0, 0, 0, blockedSpill: blockedSpill));
+                    }
                     if (!cells.TryAdd(position, cell)) throw new InvalidDataException("单元格地址重复。");
                 }
             }
@@ -259,7 +270,9 @@ internal static class TypedWorkbookXml
             var properties = sheet.Element(Main + "sheetPr");
             if (properties is not null) package.Shape(properties, "tabColor outlinePr pageSetUpPr", "filterMode", path);
             var tabColor = properties?.Element(Main + "tabColor");
-            if (tabColor is not null) package.Shape(tabColor, "", "rgb", path);
+            if (tabColor is not null) package.Shape(tabColor, "", "rgb theme", path);
+            var tabTheme = tabColor?.Attribute("theme") is { } theme ? Int(theme.Value, 11) : (int?)null;
+            if (tabTheme is not null && tabColor!.Attribute("rgb") is not null) throw new InvalidDataException("工作表标签颜色来源冲突。");
             var merges = sheet.Element(Main + "mergeCells")?.Elements(Main + "mergeCell").Select(e => Attr(e, "ref")).ToArray() ?? [];
             foreach (var merge in merges) ValidateRange(merge);
             var imageGeometry = new WorksheetSnapshot(SheetId.New(), "Geometry", rows: rows, columns: columns, defaultRowHeight: OptionalDouble(format?.Attribute("defaultRowHeight")) / 0.75, data: new() { DefaultColumnWidth = modeledDefaultWidth });
@@ -268,11 +281,13 @@ internal static class TypedWorkbookXml
             { DefaultColumnWidth = modeledDefaultWidth, ImplicitColumnWidth = format?.Attribute("defaultColWidth") is null, Charts = XlsxCharts.Read(package, workbookPart, path, sheet, imageGeometry), Protection = XlsxProtection.Read(package, path, sheet), Outline = XlsxOutline.Read(package, path, sheet), Tables = XlsxTables.Read(package, workbookPart, path, sheet, preservedFormulas, Decode(Attr(definition, "name"))),
                 Validations = XlsxValidation.Read(package, path, sheet), ConditionalFormats = XlsxConditionalFormatting.Read(package, workbookPart, path, sheet),
                 DefaultRowDescent = XlsxOfficeMetadata.Descent(format), IgnoredErrors = XlsxOfficeMetadata.ReadIgnoredErrors(sheet),
+                ExcelColumnBands = [.. excelBands.OrderBy(b => b.First)],
                 PhoneticProperties = XlsxOfficeMetadata.ReadPhonetic(package, workbookPart, path, sheet) };
             var threads = XlsxThreadedComments.Read(package, workbookPart, path, Decode(Attr(definition, "name")));
             dataState = dataState with { ThreadComments = threads?.Models ?? [], CommentFallback = threads?.Fallback is not null };
             var modeledSheet = new WorksheetSnapshot(SheetId.New(), Decode(Attr(definition, "name")), cells, rows, columns, merges, images,
-                view?.Attribute("showGridLines") is null || Bool((string?)view.Attribute("showGridLines")), OptionalDouble(format?.Attribute("defaultRowHeight")) / 0.75, (string?)tabColor?.Attribute("rgb"),
+                view?.Attribute("showGridLines") is null || Bool((string?)view.Attribute("showGridLines")), OptionalDouble(format?.Attribute("defaultRowHeight")) / 0.75,
+                tabTheme is null ? (string?)tabColor?.Attribute("rgb") : textReader.Colors.Read(tabColor, package, path),
                 viewState, visibility, XlsxPrinting.Read(package, path, sheet), XlsxAnnotations.Read(package, path, sheet, textReader), dataState);
             modeledSheet = XlsxDynamicArrays.ApplyCaches(modeledSheet, dynamicRanges, cachedCells, package, path, preservedFormulas);
             sheets.Add(XlsxFiltering.ReadHidden(package, path, sheet, modeledSheet, styles, dateSystem));
@@ -408,11 +423,11 @@ internal static class TypedWorkbookXml
     }
 
     private static int Style(XElement element, string name, int count) => Int((string?)element.Attribute(name) ?? "0", count - 1);
-    private static CellValue Value(XElement element, List<XlsxTextValue> strings, XlsxPackage package, string path, XlsxCellText textReader, ExcelDateSystem dateSystem, out RichCellText? richText)
+    private static CellValue Value(XElement element, List<XlsxTextValue> strings, XlsxPackage package, string path, XlsxCellText textReader, ExcelDateSystem dateSystem, out XlsxTextValue? text)
     {
         foreach (var name in new[] { "f", "v", "is", "extLst" })
             if (element.Elements(Main + name).Count() > 1) throw new InvalidDataException("单元格内容存在重复定义。");
-        richText = null;
+        text = null;
         var type = (string?)element.Attribute("t");
         if (type == "inlineStr" && (element.Element(Main + "v") is not null || element.Element(Main + "f") is not null) ||
             type != "inlineStr" && element.Element(Main + "is") is not null) throw new InvalidDataException("单元格类型与内容冲突。");
@@ -422,9 +437,9 @@ internal static class TypedWorkbookXml
         {
             case "inlineStr":
                 if (element.Element(Main + "is") is not { } inline) throw new InvalidDataException("内联文本内容缺失。");
-                var parsed = textReader.Read(inline, path); richText = parsed.Rich; result = CellValue.FromText(parsed.Text); break;
+                text = textReader.Read(inline, path); result = CellValue.FromText(text.Text); break;
             case "str": result = value is null ? CellValue.Blank : CellValue.FromText(Decode(value.Value)); break;
-            case "s": var shared = strings[Int(value?.Value ?? "", strings.Count - 1)]; richText = shared.Rich; result = CellValue.FromText(shared.Text); break;
+            case "s": text = strings[Int(value?.Value ?? "", strings.Count - 1)]; result = CellValue.FromText(text.Text); break;
             case "b": result = value is null ? CellValue.Blank : CellValue.FromBoolean(Bool(value.Value)); break;
             case "d": result = value is null ? CellValue.Blank : XlsxStrict.DateValue(value.Value, dateSystem); break;
             case "e":
@@ -461,7 +476,7 @@ internal static class TypedWorkbookXml
         foreach (var sheet in snapshot.Sheets)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            allocation += sheet.Cells.Count * 1280L + (sheet.Rows.Count + sheet.Columns.Count) * 256L;
+            allocation += sheet.Cells.Count * 1280L + (sheet.Rows.Count + sheet.Columns.Count + sheet.Data.ExcelColumnBands.Length) * 256L;
             allocation += sheet.Data.Charts.Sum(c => c.EstimatedBytes * 4);
             foreach (var filter in sheet.Data.AllFilters)
                 allocation += (filter.Range.Bottom - filter.Range.Top + 1L) * 256L + filter.Columns.Values.Sum(c =>
@@ -507,6 +522,13 @@ internal static class TypedWorkbookXml
         XlsxMetadata.Write(snapshot, parts, rootRels, types, cancellationToken);
         parts["_rels/.rels"] = XmlBytes(new XDocument(rootRels));
         var stylePackage = XlsxStylePreservation.Write(snapshot, cancellationToken);
+        var preferences = new Dictionary<WorksheetPhoneticProperties, XElement>();
+        XElement FontPreference(WorksheetPhoneticProperties preference)
+        {
+            if (!preferences.TryGetValue(preference, out var xml))
+                preferences.Add(preference, xml = XlsxOfficeMetadata.WriteFontPreference(preference, stylePackage.Styles.Root!));
+            return new XElement(xml);
+        }
         parts["xl/styles.xml"] = XmlBytes(stylePackage.Styles);
         if (stylePackage.Theme is { } theme)
         {
@@ -533,11 +555,13 @@ internal static class TypedWorkbookXml
                 sheet.Data.DefaultRowDescent is { } descent ? new XAttribute(XlsxOfficeMetadata.Ac + "dyDescent", descent) : null));
             var outputColumns = sheet.Columns;
             if (sheet.Data.DefaultColumnWidth is null && !outputColumns.ContainsKey(0)) outputColumns = outputColumns.Add(0, new(WorkbookLimits.DefaultColumnWidth(0)));
-            if (outputColumns.Count > 0)
-                root.Add(new XElement(Main + "cols", outputColumns.OrderBy(p => p.Key).Select(p => new XElement(Main + "col",
-                    new XAttribute("min", p.Key + 1), new XAttribute("max", p.Key + 1), p.Value.Width is { } width ? new XAttribute("width", width) : null,
-                    p.Value.Width.HasValue ? new XAttribute("customWidth", 1) : null, new XAttribute("hidden", p.Value.Hidden ? 1 : 0), new XAttribute("style", p.Value.StyleId),
-                    p.Value.OutlineLevel > 0 ? new XAttribute("outlineLevel", p.Value.OutlineLevel) : null, p.Value.Collapsed ? new XAttribute("collapsed", 1) : null))));
+            if (outputColumns.Count > 0 || !sheet.Data.ExcelColumnBands.IsEmpty)
+                root.Add(new XElement(Main + "cols", ColumnBands(outputColumns).Concat(sheet.Data.ExcelColumnBands).Select(b =>
+                    new XElement(Main + "col", new XAttribute("min", b.First), new XAttribute("max", b.Last),
+                        b.Format.Width is { } width ? new XAttribute("width", width) : null,
+                        b.Format.Width.HasValue ? new XAttribute("customWidth", 1) : null, new XAttribute("hidden", b.Format.Hidden ? 1 : 0),
+                        new XAttribute("style", b.Format.StyleId), b.Format.BestFit ? new XAttribute("bestFit", 1) : null,
+                        b.Format.OutlineLevel > 0 ? new XAttribute("outlineLevel", b.Format.OutlineLevel) : null, b.Format.Collapsed ? new XAttribute("collapsed", 1) : null))));
             var data = new XElement(Main + "sheetData");
             var grouped = sheet.Cells.GroupBy(c => c.Key.Row).ToDictionary(g => g.Key, g => g.OrderBy(c => c.Key.Column));
             foreach (var rowIndex in grouped.Keys.Union(sheet.Rows.Keys).Union(filteredRows).Order())
@@ -555,7 +579,12 @@ internal static class TypedWorkbookXml
                 }
                 if (filteredRows.Contains(rowIndex)) row.SetAttributeValue("hidden", 1);
                 if (grouped.TryGetValue(rowIndex, out var rowCells))
-                    foreach (var (position, cell) in rowCells) row.Add(WriteCell(position, cell, valuesOnly, richErrorKeys));
+                    foreach (var (position, cell) in rowCells)
+                    {
+                        var xml = WriteCell(position, cell, valuesOnly, richErrorKeys);
+                        if (cell.Content.PhoneticProperties is { } preference) xml.Element(Main + "is")?.Add(FontPreference(preference));
+                        row.Add(xml);
+                    }
                 data.Add(row);
             }
             root.Add(data);
@@ -570,7 +599,7 @@ internal static class TypedWorkbookXml
                 foreach (var merge in sheet.MergedCells) ValidateRange(merge);
                 root.Add(new XElement(Main + "mergeCells", new XAttribute("count", sheet.MergedCells.Length), sheet.MergedCells.Select(m => new XElement(Main + "mergeCell", new XAttribute("ref", m)))));
             }
-            XlsxOfficeMetadata.WritePhonetic(sheet, root, stylePackage.Styles.Root!);
+            if (sheet.Data.PhoneticProperties is { } sheetPreference) root.Add(FontPreference(sheetPreference));
             root.Add(XlsxConditionalFormatting.Write(sheet, stylePackage.Styles.Root!));
             root.Add(XlsxValidation.Write(sheet));
             XlsxAnnotations.WriteLinks(sheet.Annotations, root);
@@ -583,7 +612,7 @@ internal static class TypedWorkbookXml
             XlsxTables.Write(sheet, i + 1, parts, root, types, stylePackage.Styles.Root!, valuesOnly);
             root.Add(XlsxFiltering.WriteHidden(sheet, filteredRows));
             XlsxConditionalFormatting.WriteExtensions(sheet, root);
-            officeMetadata.WriteSheet(sheet, root);
+            officeMetadata.WriteSheet(sheet, root, stylePackage.Theme is not null);
             parts[path] = XmlBytes(new XDocument(root));
         }
         parts["xl/styles.xml"] = XmlBytes(stylePackage.Styles);
@@ -609,12 +638,46 @@ internal static class TypedWorkbookXml
         if (!valuesOnly) XlsxPivots.Write(snapshot,parts,workbook,rels,types,cancellationToken);
         XlsxThreadedComments.Write(snapshot, parts, rels, types, cancellationToken);
         workbook.Add(XlsxTextCompatibility.Write(snapshot));
-        officeMetadata.WriteWorkbook(workbook);
+        officeMetadata.WriteWorkbook(workbook, snapshot.TextCompatibilityVersion);
         parts["xl/workbook.xml"] = XmlBytes(new XDocument(workbook));
         parts["xl/_rels/workbook.xml.rels"] = XmlBytes(new XDocument(rels));
         parts["[Content_Types].xml"] = XmlBytes(new XDocument(types));
         XlsxStrict.PreserveVariant(snapshot, parts, cancellationToken);
         return Zip(parts);
+    }
+
+    // Excel's calculation chain is a disposable ordering hint. The writer emits fullCalcOnLoad.
+    private static void ReadCalculationChain(XlsxPackage package, string workbookPart)
+    {
+        if (package.RelatedByType(workbookPart, "calcChain") is not { } path) return;
+        package.RequireType(path, "application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml");
+        var chain = package.XmlPart(path).Root!;
+        if (chain.Name != Main + "calcChain") throw new InvalidDataException("无效的计算链部件。");
+        package.Shape(chain, "c", "", path);
+        foreach (var cell in chain.Elements(Main + "c"))
+        {
+            package.Budget.Check();
+            package.Shape(cell, "", "r i l s t a", path);
+            _ = Position(Attr(cell, "r"));
+            if (cell.Attribute("i") is { } sheetId) _ = Int(sheetId.Value, int.MaxValue);
+            foreach (var flag in cell.Attributes().Where(a => a.Name.LocalName is "l" or "s" or "t" or "a")) _ = Bool(flag.Value);
+        }
+    }
+
+    private static IEnumerable<ExcelColumnBand> ColumnBands(IReadOnlyDictionary<int, ColumnMetadata> columns)
+    {
+        ExcelColumnBand? band = null;
+        foreach (var (index, format) in columns.OrderBy(p => p.Key))
+        {
+            if (band is not null && index == band.Last && band.Format == format)
+                band = band with { Last = index + 1 };
+            else
+            {
+                if (band is not null) yield return band;
+                band = new(index + 1, index + 1, format);
+            }
+        }
+        if (band is not null) yield return band;
     }
 
     private static long RichAllocation(RichCellText rich) => rich.Runs.Sum(run => 512L +

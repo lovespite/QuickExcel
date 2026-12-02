@@ -14,7 +14,7 @@ internal static class XlsxOfficeMetadata
     internal static readonly XNamespace Ac = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac";
     private static readonly XNamespace X15 = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/main";
     private static readonly XNamespace X15Ac = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac";
-    private static readonly XNamespace Revision = "http://schemas.microsoft.com/office/spreadsheetml/2014/revision";
+    internal static readonly XNamespace Revision = "http://schemas.microsoft.com/office/spreadsheetml/2014/revision";
     private static readonly XNamespace Revision2 = "http://schemas.microsoft.com/office/spreadsheetml/2015/revision2";
     private static readonly XNamespace Revision6 = "http://schemas.microsoft.com/office/spreadsheetml/2016/revision6";
     private static readonly XNamespace Revision10 = "http://schemas.microsoft.com/office/spreadsheetml/2016/revision10";
@@ -101,6 +101,16 @@ internal static class XlsxOfficeMetadata
     internal static WorksheetPhoneticProperties? ReadPhonetic(XlsxPackage package, string workbookPart, string sheetPart, XElement sheet)
     {
         if (sheet.Element(Main + "phoneticPr") is not { } phonetic || !RecognizesChild(sheet, phonetic)) return null;
+        return ReadFontPreference(package, workbookPart, sheetPart, phonetic);
+    }
+
+    internal static WorksheetPhoneticProperties? ReadFontPreference(XlsxPackage package, string workbookPart, string part, XElement phonetic)
+    {
+        if (!PhoneticShape(phonetic))
+        {
+            package.Loss(part + ": 拼音显示属性未建模。", "text/phonetic", part, phonetic);
+            return null;
+        }
         var stylesPath = package.RelatedByType(workbookPart, "styles");
         var styles = stylesPath is null ? null : package.XmlPart(stylesPath).Root;
         var fonts = styles?.Element(Main + "fonts")?.Elements(Main + "font").ToArray() ?? [];
@@ -116,7 +126,7 @@ internal static class XlsxOfficeMetadata
         var font = index < fonts.Length ? fonts[index] : stylesPath is null ? new XElement(Main + "font") : null;
         if (font is null || !ValidFont(font))
         {
-            package.Loss(sheetPart + ": 拼音属性的字体不能安全保留。", "worksheet/phoneticPr", sheetPart);
+            package.Loss(part + ": 拼音属性的字体不能安全保留。", "text/phoneticPr", part);
             return null;
         }
         return new(CanonicalFont(font), (string?)phonetic.Attribute("type"), (string?)phonetic.Attribute("alignment"));
@@ -171,9 +181,8 @@ internal static class XlsxOfficeMetadata
         result = list.ToImmutableArray(); return true;
     }
 
-    internal static void WritePhonetic(WorksheetSnapshot sheet, XElement root, XElement styles)
+    internal static XElement WriteFontPreference(WorksheetPhoneticProperties value, XElement styles)
     {
-        if (sheet.Data.PhoneticProperties is not { } value) return;
         var font = Xml(System.Text.Encoding.UTF8.GetBytes(value.FontXml), new(default)).Root!;
         if (!ValidFont(font)) throw new InvalidDataException("拼音字体元数据包含未知结构。");
         var fonts = styles.Element(Main + "fonts") ?? throw new InvalidDataException("缺少字体表。");
@@ -184,8 +193,8 @@ internal static class XlsxOfficeMetadata
             if (candidates.Length >= 65536) throw new InvalidDataException("拼音字体表容量超限。");
             index = candidates.Length; fonts.Add(new XElement(font)); fonts.SetAttributeValue("count", index + 1);
         }
-        root.Add(new XElement(Main + "phoneticPr", new XAttribute("fontId", index),
-            value.Type is null ? null : new XAttribute("type", value.Type), value.Alignment is null ? null : new XAttribute("alignment", value.Alignment)));
+        return new XElement(Main + "phoneticPr", new XAttribute("fontId", index),
+            value.Type is null ? null : new XAttribute("type", value.Type), value.Alignment is null ? null : new XAttribute("alignment", value.Alignment));
     }
 
     internal static void WriteIgnoredErrors(WorksheetSnapshot sheet, XElement root)
@@ -227,7 +236,7 @@ internal static class XlsxOfficeMetadata
         }
 
         // Bindings are by original stable SheetId, never by mutable name or current ordinal.
-        internal void WriteSheet(WorksheetSnapshot sheet, XElement root)
+        internal void WriteSheet(WorksheetSnapshot sheet, XElement root, bool hasTheme)
         {
             if (_state is not null && _source is not null)
             {
@@ -235,6 +244,10 @@ internal static class XlsxOfficeMetadata
                 if (index >= 0 && index < _state.SheetParts.Length)
                 {
                     var source = _source.XmlPart(_state.SheetParts[index].Part).Root!;
+                    var originalColor = source.Element(Main + "sheetPr")?.Element(Main + "tabColor");
+                    if (hasTheme && originalColor?.Attribute("theme") is { } theme && Scalar(originalColor, "theme") &&
+                        sheet.TabColor == _state.OriginalModel.Sheets[index].TabColor && root.Element(Main + "sheetPr")?.Element(Main + "tabColor") is { } color)
+                        color.ReplaceAttributes(new XAttribute(theme));
                     CopyIgnorable(source, root);
                     CopyAttribute(source, root, Revision + "uid");
                 }
@@ -242,9 +255,10 @@ internal static class XlsxOfficeMetadata
             EnsureDescentNamespace(root);
         }
 
-        internal void WriteWorkbook(XElement target)
+        internal void WriteWorkbook(XElement target, int textVersion)
         {
             if (_workbook is null) return;
+            XlsxTextCompatibility.PreserveExtensions(_workbook, target, _state!.OriginalModel.TextCompatibilityVersion, textVersion);
             CopyIgnorable(_workbook, target);
             if (_workbook.Element(Main + "workbookPr") is { } properties)
                 CopyAttribute(properties, target.Element(Main + "workbookPr")!, "codeName");
