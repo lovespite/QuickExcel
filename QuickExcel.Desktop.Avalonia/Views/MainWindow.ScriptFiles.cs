@@ -25,6 +25,8 @@ public sealed partial class MainWindow
             if (request.Mode == "create") title += " · " + UiText.Get("替换文件内容");
             var workbook = Path.GetFileName(_workspace.FilePath) ?? UiText.Get("未命名.xlsq");
             title += $" · {DisplayName(workbook)} · {DisplayName(request.Action)}";
+            var actionLabel = Document.Snapshot.ScriptModules.GetActionDisplayName(request.Action);
+            if (actionLabel != request.Action) title += " · " + DisplayName(actionLabel);
             if (request.Title is { Length: > 0 }) title += " — " + request.Title;
             var types = request.Filters.Select(f => new FilePickerFileType(f.Name)
                 { Patterns = f.Extensions.Select(e => "*." + e).ToArray() }).ToArray();

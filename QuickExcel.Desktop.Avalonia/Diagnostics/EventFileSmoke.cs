@@ -51,12 +51,12 @@ public sealed partial class MainWindow
             "Avalonia pointer, editor, selection, sheet and workspace handlers deliver script events");
         var path = Path.Combine(directory, "events.xlsq"); _files = new SmokeFiles { NextSave = path };
         check(await SaveAsync(true), "Before-save event participates in checked save");
-        check(new TypedWorkbookStorage().Open(path).PackageFiles.Entries.ContainsKey("//xlsq/data/saved.txt"), "Save persists files created by the before-save handler");
         _discardChoice = () => Task.FromResult(SaveDecision.Cancel);
         check(!await ConfirmDiscardAsync() && Document.IsDirty && Document.Snapshot.PackageFiles.Entries.ContainsKey("//xlsq/data/closing.txt"),
             "Before-close edits are included in the unsaved prompt and cancellation keeps the session");
         var retiring = Document;
         _workspace.New();
+        check(new TypedWorkbookStorage().Open(path).PackageFiles.Entries.ContainsKey("//xlsq/data/saved.txt"), "Save persists files created by the before-save handler");
         check(retiring.Session.IsClosed && retiring.ScriptErrors.Contains("workbook.close"), "Accepted replacement delivers read-only close event before session cleanup");
         _discardChoice = null;
         var rewrite = "function main(workbook){workbook.files.writeText('//xlsq/scripts/main.js','// 文件 API 更新后的源码');}";

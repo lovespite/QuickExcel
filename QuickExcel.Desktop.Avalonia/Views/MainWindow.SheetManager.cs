@@ -5,6 +5,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using QuickExcel.Core;
 using QuickExcel.Domain;
 using QuickExcel.Grid.Avalonia;
@@ -16,7 +17,12 @@ public sealed partial class MainWindow
 {
     private async Task ShowSheetManagerAsync()
     {
-        if (await CommitEditorsAsync()) await ShowOwnedAsync<bool>(new SheetManagerDialog(this));
+        if (!await CommitEditorsAsync()) return;
+        if (await ShowOwnedAsync<SheetId?>(new SheetManagerDialog(this)) is not { } id) return;
+        var sheet = Document.Snapshot.GetSheet(id);
+        Document.Session.UpdateNavigation(id, sheet.View.ActiveCell);
+        Synchronize();
+        _grid.Focus();
     }
 
     private sealed class SheetManagerDialog : Window
@@ -51,6 +57,14 @@ public sealed partial class MainWindow
             DockPanel.SetDock(find, Dock.Right); searchBar.Children.Add(find); searchBar.Children.Add(_search);
             root.Children.Add(searchBar);
             _list.ItemTemplate = new FuncDataTemplate<WorksheetSnapshot>((sheet, _) => sheet is null ? null : SheetRow(sheet));
+            _list.DoubleTapped += (_, e) =>
+            {
+                if (_busy || e.Source is not Visual source ||
+                    source.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.Content is not WorksheetSnapshot sheet) return;
+                e.Handled = true;
+                if (sheet.Visibility == SheetVisibility.Visible) Close(sheet.Id);
+                else _message.Text = UiText.Get("不能激活隐藏工作表。");
+            };
             AutomationProperties.SetName(_list, UiText.Get("所有工作表"));
             LayoutGrid.SetRow(_list, 2); root.Children.Add(_list);
             var buttons = new ScrollViewer { Content = _actions };

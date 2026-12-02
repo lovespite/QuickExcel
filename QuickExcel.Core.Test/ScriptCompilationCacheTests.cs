@@ -216,7 +216,7 @@ public sealed class ScriptCompilationCacheTests : IDisposable
     public async Task ActionsAndUdfsShareArtifactsButRetainSeparateExecutionContexts()
     {
         var modules = Modules();
-        modules = new(modules.Modules.Add("action", new("scripts/action.ts", "export function main(workbook: QuickExcel.Workbook) { workbook.getActiveWorksheet().getRange('A1').setValue(42); }", ScriptLanguage.TypeScript)),
+        modules = new(modules.Modules.Add("action", new("scripts/action.ts", "export function main(workbook: QuickExcel.Workbook) { workbook.getActiveWorksheet().getRange('A1').setValue(42); }", ScriptLanguage.TypeScript, ActionDisplayName: "写入结果")),
             ["main", "action"], scriptApiVersion: 4, bindings: [new("main", "formula-functions"), new("action", "actions")]);
         using var certificate = ScriptSignatures.CreateSelfSigned("Shared compilation");
         modules = modules.WithSignature(await ScriptSignatures.SignAsync(modules, certificate, Stamp));
@@ -225,6 +225,7 @@ public sealed class ScriptCompilationCacheTests : IDisposable
         var snapshot = _storage.Open(path);
         using var document = new WorkbookDocument(snapshot, new(_storage, new WorkbookCalculator(new ScriptWorkerRuntimeFactory()), new ScriptWorkerActionExecutor()));
         document.EnableScriptsAndCalculate();
+        Assert.Equal("写入结果", snapshot.ScriptModules.GetActionDisplayName(document.ListActions().Single().Name));
         document.RunAction("action");
         Assert.Equal("42", document.GetCellValue(0, 0, 0));
         Assert.Equal(0, ScriptCompilation.ProcessLaunchCount(snapshot.ScriptModules));

@@ -156,6 +156,10 @@ public sealed partial class MainWindow
             {
                 if (id is null || !Document.Snapshot.ScriptModules.Modules.TryGetValue(id, out var module)) return null;
                 var item = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+                var rename = CommandMenu(UiText.Get("重命名模块…"), () => RenameScriptModuleAsync(id), requiresWorkbook: false, mutation: false);
+                var menu = new ContextMenu { Items = { rename } };
+                menu.Opening += (_, _) => rename.IsEnabled = CanRenameScriptModule;
+                item.ContextMenu = menu;
                 item.Children.Add(new TextBlock { Text = module.Language == ScriptLanguage.TypeScript ? "TS" : "JS", FontSize = 11, FontWeight = FontWeight.Bold,
                     Foreground = Brush.Parse(module.Language == ScriptLanguage.TypeScript ? "#519ABA" : "#CBCB41"), VerticalAlignment = VerticalAlignment.Center });
                 item.Children.Add(new TextBlock { Text = Path.GetFileName(module.Path), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });

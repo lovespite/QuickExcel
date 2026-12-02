@@ -24,7 +24,7 @@ const settings = { bundle: true, format: 'esm', target: 'es2022', minify: true, 
 await build({ ...settings, entryPoints: { ...(probeBuild ? { probe: path.join(source, 'src/probe.ts') } : {
   script: path.join(source, 'src/script.ts'), preview: path.join(source, 'src/preview.ts') }),
   'editor.worker': path.join(dependencies, 'monaco-editor/esm/vs/editor/editor.worker.js'),
-  'ts.worker': path.join(dependencies, 'monaco-editor/esm/vs/language/typescript/ts.worker.js') } });
+  'ts.worker': path.join(source, 'src/script-worker.ts') } });
 const worker = patchPdfWorker(await fs.readFile(path.join(dependencies, 'pdfjs-dist/build/pdf.worker.mjs'), 'utf8'));
 await build({ stdin: { contents: worker, resolveDir: dependencies, sourcefile: 'pdf.worker.mjs', loader: 'js' },
   bundle: true, format: 'esm', target: 'es2022', minify: true, sourcemap: false, legalComments: 'linked', outfile: path.join(output, 'pdf.worker.mjs') });

@@ -27,6 +27,12 @@ public sealed partial class MainWindow
     private bool AutomationPickerOwnsKeyboard => _automationSearch.IsKeyboardFocusWithin || _automationActions.IsKeyboardFocusWithin || _automationActions.IsDropDownOpen;
     private bool ScriptActionsCurrent => Document.ScriptsEnabled && _actionsSession == Document.Session.SessionId && ReferenceEquals(_actionsModules, Document.Snapshot.ScriptModules);
 
+    private string ActionLabelWithId(string id)
+    {
+        var label = Document.Snapshot.ScriptModules.GetActionDisplayName(id);
+        return label == id ? id : $"{label} ({id})";
+    }
+
     private void InstallAutomationRibbon()
     {
         AutomationProperties.SetName(_automationSearch, UiText.Get("搜索脚本操作名称或描述"));
@@ -45,11 +51,15 @@ public sealed partial class MainWindow
         _automationActions.ItemTemplate = new FuncDataTemplate<ScriptActionDescriptor>((action, _) =>
         {
             if (action is null) return null;
+            var label = Document.Snapshot.ScriptModules.GetActionDisplayName(action.Name);
+            var detail = string.IsNullOrWhiteSpace(action.Description) ? UiText.Get("无描述") : action.Description;
+            if (label != action.Name)
+                detail = string.IsNullOrWhiteSpace(action.Description) ? action.Name : $"{action.Name} · {action.Description}";
             var item = new StackPanel { Spacing = 1, HorizontalAlignment = HorizontalAlignment.Stretch, Background = Brushes.Transparent };
-            item.Children.Add(new TextBlock { Text = action.Name, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-            item.Children.Add(new TextBlock { Text = string.IsNullOrWhiteSpace(action.Description) ? UiText.Get("无描述") : action.Description, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
-            ToolTip.SetTip(item, action.Name + "\n" + (string.IsNullOrWhiteSpace(action.Description) ? UiText.Get("无描述") : action.Description));
-            AutomationProperties.SetName(item, action.Name + "，" + action.Description);
+            item.Children.Add(new TextBlock { Text = label, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+            item.Children.Add(new TextBlock { Text = detail, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
+            ToolTip.SetTip(item, label + "\n" + detail);
+            AutomationProperties.SetName(item, label + "，" + detail);
             return item;
         });
         _automationActions.SelectionChanged += (_, _) => RefreshScriptActionButtons();
@@ -104,6 +114,7 @@ public sealed partial class MainWindow
         var selected = _automationActions.SelectedItem as ScriptActionDescriptor;
         var matches = _availableScriptActions.Where(action => keyword.Length == 0 ||
             action.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
+            Document.Snapshot.ScriptModules.GetActionDisplayName(action.Name).Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
             action.Description?.Contains(keyword, StringComparison.OrdinalIgnoreCase) == true).ToArray();
         _automationActions.ItemsSource = matches;
         // A filtered-out selection must not remain executable, and searching never selects an action implicitly.

@@ -322,6 +322,51 @@ public sealed class ScriptSignatureTests : IDisposable
         Assert.Equal(ScriptSignatureStatus.Invalid, ScriptSignatures.Verify(signed.WithSignature(signed.Signature! with { Certificate = Convert.ToBase64String(replacement.RawData) })).Status);
     }
 
+    [Theory]
+    [InlineData(ScriptLanguage.JavaScript, 1)]
+    [InlineData(ScriptLanguage.TypeScript, 2)]
+    public void ActionDisplayNameIsAuthenticatedAndClearingItRestoresTheModuleId(ScriptLanguage language, int historicalVersion)
+    {
+        ScriptModuleSet ModulesWithName(string displayName) => new(
+            [KeyValuePair.Create("importRecords", new ScriptModule(language == ScriptLanguage.TypeScript ? "scripts/import.ts" : "scripts/import.js",
+                "export function main() {}", language, ActionDisplayName: displayName))],
+            ["importRecords"], scriptApiVersion: 4, bindings: [new("importRecords", "actions")]);
+
+        var defaultName = ModulesWithName("");
+        var legacy = Signed(defaultName);
+        var named = Signed(ModulesWithName("合并核查记录"));
+        Assert.Equal(historicalVersion, legacy.Signature!.Version);
+        Assert.Equal(3, named.Signature!.Version);
+        Assert.Equal(ScriptSignatureStatus.Invalid, ScriptSignatures.Verify(named.WithSignature(legacy.Signature)).Status);
+        Assert.Equal(ScriptSignatureStatus.Invalid, ScriptSignatures.Verify(defaultName.WithSignature(named.Signature)).Status);
+        Assert.Equal(ScriptSignatureStatus.Invalid, ScriptSignatures.Verify(ModulesWithName("其他操作").WithSignature(named.Signature)).Status);
+
+        var storage = new TypedWorkbookStorage();
+        var path = PathFor("action-name.xlsq");
+        storage.Save(path, Book(named));
+        var reopened = storage.Open(path);
+        Assert.Equal("合并核查记录", reopened.ScriptModules.GetActionDisplayName("importRecords"));
+        Assert.Equal(ScriptSignatureStatus.UntrustedSelfSigned, ScriptSignatures.Verify(reopened.ScriptModules).Status);
+
+        var manifest = JsonNode.Parse(reopened.FileState!.ManifestJson!)!;
+        manifest["scripts"]!["modules"]!["importRecords"]!["actionDisplayName"] = "其他操作";
+        var editedPackage = storage.Apply(reopened, [new("write", "//xlsq/manifest.json", [.. Encoding.UTF8.GetBytes(manifest.ToJsonString())])]);
+        Assert.Equal("其他操作", editedPackage.ScriptModules.GetActionDisplayName("importRecords"));
+        Assert.Null(editedPackage.ScriptModules.Signature);
+
+        using var session = new DocumentSession(reopened);
+        session.SetScriptsEnabled(true);
+        session.Execute(new UpdateScriptModulesCommand(defaultName));
+        Assert.True(session.IsDirty);
+        Assert.False(session.ScriptsEnabled);
+        Assert.Null(session.Snapshot.ScriptModules.Signature);
+        Assert.Equal(reopened.ScriptModules.BindingRevision, session.Snapshot.ScriptModules.BindingRevision);
+        storage.Save(path, session.Snapshot);
+        var cleared = storage.Open(path);
+        Assert.Equal("importRecords", cleared.ScriptModules.GetActionDisplayName("importRecords"));
+        Assert.DoesNotContain("actionDisplayName", cleared.FileState!.ManifestJson);
+    }
+
     [Fact]
     public void ValidSystemChainPolicyAutomaticallyTrustsCodeSigningCertificate()
     {

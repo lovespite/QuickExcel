@@ -138,10 +138,11 @@ public sealed class UpdateScriptModulesCommand(ScriptModuleSet modules) : Docume
         if (modules.Modules.Sum(m => (long)Encoding.UTF8.GetByteCount(m.Value.Source)) > 1024 * 1024)
             throw new ArgumentException(MessageText.Get("脚本总量不能超过 1 MiB。"));
         var prior = snapshot.ScriptModules;
+        ScriptModuleRename.CheckPackagePaths(prior, modules, snapshot.PackageFiles);
         var sameBindings = prior.ScriptApiVersion == modules.ScriptApiVersion && prior.EntryModules.SequenceEqual(modules.EntryModules)
             && prior.Bindings.ToHashSet().SetEquals(modules.Bindings)
             && prior.Modules.Count == modules.Modules.Count && prior.Modules.All(m => modules.Modules.TryGetValue(m.Key, out var value) && value.Path == m.Value.Path && value.Language == m.Value.Language);
-        if (sameBindings && prior.Modules.All(m => modules.Modules[m.Key].Source == m.Value.Source)) return new(snapshot, [], false);
+        if (sameBindings && prior.Modules.All(m => modules.Modules[m.Key] == m.Value)) return new(snapshot, [], false);
         var updated = new ScriptModuleSet(modules.Modules, modules.EntryModules, checked(prior.Revision + 1),
             sameBindings ? prior.BindingRevision : checked(prior.BindingRevision + 1), modules.ScriptApiVersion, modules.Bindings);
         return new(snapshot.WithScriptModules(updated), [], false);

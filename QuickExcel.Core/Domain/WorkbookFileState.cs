@@ -1,10 +1,12 @@
 using System.Collections.Immutable;
 using System.Text;
+using QuickExcel.Core;
 
 namespace QuickExcel.Domain;
 
 public enum ScriptLanguage { JavaScript, TypeScript }
-public sealed record ScriptModule(string Path, string Source, ScriptLanguage Language = ScriptLanguage.JavaScript, string Description = "");
+public sealed record ScriptModule(string Path, string Source, ScriptLanguage Language = ScriptLanguage.JavaScript,
+    string Description = "", string ActionDisplayName = "");
 public sealed record ScriptBinding(string Module, string Kind);
 // Public certificate and signature only; private keys and trust decisions never enter a workbook.
 public sealed record ScriptSignature(int Version, string Algorithm, string Certificate, string Value);
@@ -17,6 +19,7 @@ public sealed class ScriptModuleSet
     public const string TypeScriptOptions = "ts5.9.3-es2022-esnext-strict-isolated-verbatim-define-v1";
     /// <summary>Descriptions are inert single-line metadata shown in the action picker; they never affect execution.</summary>
     public const int MaximumDescriptionLength = 200;
+    public const int MaximumActionDisplayNameLength = 128;
     public ScriptModuleSet(IEnumerable<KeyValuePair<string, ScriptModule>> modules, IEnumerable<string> entryModules,
         long revision = 0, long bindingRevision = 0, int scriptApiVersion = 3, IEnumerable<ScriptBinding>? bindings = null,
         ScriptSignature? signature = null)
@@ -40,13 +43,17 @@ public sealed class ScriptModuleSet
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (id, module) in Modules)
         {
-            if (string.IsNullOrEmpty(id) || id.Length > 128 || id is "." or ".." || id.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-' or '.')) ||
+            if (!IsValidModuleId(id) ||
                 module is null || !Enum.IsDefined(module.Language) || module.Language == ScriptLanguage.TypeScript && scriptApiVersion < 2 ||
                 module.Description is null || module.Description.Length > MaximumDescriptionLength || module.Description.Any(char.IsControl) ||
                 module.Source is null || module.Path is null || module.Path.Length > 512 || module.Path.Any(char.IsControl) || !module.Path.StartsWith("scripts/", StringComparison.Ordinal) ||
                 module.Path.Split('/').Any(s => s.Length == 0 || s is "." or "..") ||
                 module.Path.IndexOfAny(['\\', ':', '%', '?', '#']) >= 0 || !paths.Add(module.Path))
                 throw new ArgumentException("Invalid script module identity or path.");
+            if (module.ActionDisplayName is null || module.ActionDisplayName.Length > MaximumActionDisplayNameLength ||
+                module.ActionDisplayName.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029') ||
+                module.ActionDisplayName.Length > 0 && (string.IsNullOrWhiteSpace(module.ActionDisplayName) || !Bindings.Contains(new ScriptBinding(id, "actions"))))
+                throw new ArgumentException(MessageText.Get("操作显示名称必须是 1–128 个字符的单行文本，仅可用于 Actions 模块。"));
         }
         Revision = revision;
         BindingRevision = bindingRevision;
@@ -54,6 +61,8 @@ public sealed class ScriptModuleSet
         Signature = signature;
     }
     public ImmutableDictionary<string, ScriptModule> Modules { get; }
+    public static bool IsValidModuleId(string? id) => id is { Length: >= 1 and <= 128 } && id is not ("." or "..") &&
+        id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.');
     public ImmutableArray<string> EntryModules { get; }
     public long Revision { get; }
     public long BindingRevision { get; }
@@ -63,6 +72,8 @@ public sealed class ScriptModuleSet
     public ScriptModuleSet WithSignature(ScriptSignature? signature) => Signature == signature ? this : new(
         Modules, EntryModules, Revision, BindingRevision, ScriptApiVersion, Bindings, signature);
     public bool HasActions => Bindings.Any(b => b.Kind is "actions" or "events" or "initialization");
+    public string GetActionDisplayName(string id) =>
+        Modules.TryGetValue(id, out var module) && module.ActionDisplayName.Length > 0 ? module.ActionDisplayName : id;
     public bool HasInitialization => Bindings.Any(b => b.Kind == "initialization");
     public ImmutableArray<string> ActionContextEntries => EntryModules.Where(id => Bindings.Any(b => b.Module == id && b.Kind is "actions" or "events" or "initialization")).ToImmutableArray();
     public bool HasTypeScript => Modules.Values.Any(m => m.Language == ScriptLanguage.TypeScript);

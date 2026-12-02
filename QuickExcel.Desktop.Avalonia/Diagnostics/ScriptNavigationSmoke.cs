@@ -176,5 +176,6 @@ public sealed partial class MainWindow
         using (var image = new RenderTargetBitmap(new PixelSize((int)Math.Ceiling(navigation.Bounds.Width), (int)Math.Ceiling(navigation.Bounds.Height)), new Vector(96, 96)))
         { image.Render(navigation); image.Save(Path.Combine(directory, "script-navigation-expanded.png"), PngBitmapEncoderOptions.Default); }
         await CloseScriptWindowAsync();
+        await CheckScriptRenameAsync(test, select, check);
     }
 }

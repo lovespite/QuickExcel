@@ -121,7 +121,8 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
                         if (features.Contains("typescript-sources") && !module.Value.TryGetProperty("language", out _))
                             throw new InvalidDataException(MessageText.Get("TS 包必须明确全部模块的语言。"));
                         var description = module.Value.TryGetProperty("description", out _) ? String(module.Value, "description") : "";
-                        moduleList.Add(new(module.Name, new ScriptModule(String(module.Value, "path"), Utf8.GetString(content), language, description)));
+                        var displayName = module.Value.TryGetProperty("actionDisplayName", out _) ? String(module.Value, "actionDisplayName") : "";
+                        moduleList.Add(new(module.Name, new ScriptModule(String(module.Value, "path"), Utf8.GetString(content), language, description, displayName)));
                     }
                     var bindings = Array(state.RootElement, "scriptBindings").ToArray();
                     if (bindings.Any(b => String(b, "scope") != "workbook")) throw new InvalidDataException(MessageText.Get("脚本绑定作用域无效。"));
@@ -419,6 +420,8 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
             var item = Merge(manifest["scripts"]?["modules"]?[id], Reference(module.Path));
             if (module.Description.Length > 0) item["description"] = module.Description;
             else item.AsObject().Remove("description");
+            if (module.ActionDisplayName.Length > 0) item["actionDisplayName"] = module.ActionDisplayName;
+            else item.AsObject().Remove("actionDisplayName");
             if (snapshot.ScriptModules.HasTypeScript) item["language"] = module.Language == ScriptLanguage.TypeScript ? "typescript" : "javascript";
             else item.AsObject().Remove("language");
             modules.Add(id, item);
@@ -472,7 +475,9 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
     {
         var checkedSnapshot = OpenBytes(saved, path, true, new(cancellationToken));
         if (!ContentEquals(snapshot, checkedSnapshot, allowRowHeightRounding: true) || snapshot.DocumentId != checkedSnapshot.DocumentId || snapshot.Revision != checkedSnapshot.Revision ||
-            !snapshot.Sheets.Select(s => s.Id).SequenceEqual(checkedSnapshot.Sheets.Select(s => s.Id)) || snapshot.ScriptModules.Signature != checkedSnapshot.ScriptModules.Signature || snapshot.ScriptModules.ScriptApiVersion != checkedSnapshot.ScriptModules.ScriptApiVersion || ScriptHash(snapshot.ScriptModules) != ScriptHash(checkedSnapshot.ScriptModules) || !snapshot.PackageFiles.ContentEquals(checkedSnapshot.PackageFiles) || !snapshot.LocalStorage.ContentEquals(checkedSnapshot.LocalStorage))
+            !snapshot.Sheets.Select(s => s.Id).SequenceEqual(checkedSnapshot.Sheets.Select(s => s.Id)) || snapshot.ScriptModules.Signature != checkedSnapshot.ScriptModules.Signature || snapshot.ScriptModules.ScriptApiVersion != checkedSnapshot.ScriptModules.ScriptApiVersion || ScriptHash(snapshot.ScriptModules) != ScriptHash(checkedSnapshot.ScriptModules) ||
+            !snapshot.ScriptModules.Modules.All(m => checkedSnapshot.ScriptModules.Modules.TryGetValue(m.Key, out var savedModule) && m.Value == savedModule) ||
+            !snapshot.PackageFiles.ContentEquals(checkedSnapshot.PackageFiles) || !snapshot.LocalStorage.ContentEquals(checkedSnapshot.LocalStorage))
             throw new InvalidDataException(MessageText.Get("保存后重开校验未能还原完整快照。"));
         return checkedSnapshot.FileState!;
     }

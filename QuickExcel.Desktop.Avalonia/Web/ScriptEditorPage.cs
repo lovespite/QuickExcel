@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using QuickExcel.Core;
 using QuickExcel.Domain;
 using QuickExcel.Infrastructure.Web;
 using QuickExcel.Presentation.Web;
@@ -35,7 +36,7 @@ internal sealed class ScriptEditorPage : IAsyncDisposable
     {
         Drafts = drafts;
         string[] capabilities = ["draftChanged", "draftChunk", "draftAck", "initialized", "loadAck", "loaded", "released", "selected", "located", "definitionSelected", "navigate", "save", "focusHost", "console", "insertionCaptured", "templateInserted", "commandExecuted"];
-        capabilities = [.. capabilities, "apply"];
+        capabilities = [.. capabilities, "apply", "moduleReferencesFound"];
         Browser = new(assets, "script.html", document, generation, profileRoot, Program.WebTestMode ? capabilities.Append("testResult") : capabilities);
         Browser.Message += OnMessage;
         Browser.Failed += ex => { Drafts.MarkFailed(); Failed?.Invoke(ex); };
@@ -109,6 +110,39 @@ internal sealed class ScriptEditorPage : IAsyncDisposable
         }
     }
     internal Task SelectAsync(string module) => Browser.RequestAsync("select", "selected", new Dictionary<string, object?> { ["module"] = module });
+    internal async Task<IReadOnlyList<ScriptModuleReference>> GetModuleReferencesAsync(string id)
+    {
+        if (!_locked || !ScriptModuleSet.IsValidModuleId(id)) throw new InvalidOperationException(UiText.Get("草稿尚未完成版本确认。"));
+        var references = new List<ScriptModuleReference>();
+        foreach (var (module, draft) in Drafts.Models)
+        {
+            int offset = 0;
+            while (true)
+            {
+                var response = await Browser.RequestAsync("moduleReferences", "moduleReferencesFound", new Dictionary<string, object?>
+                {
+                    ["module"] = module, ["version"] = draft.Version, ["id"] = id, ["offset"] = offset
+                }, TimeSpan.FromSeconds(30));
+                var payload = response.Payload;
+                if (payload.TryGetProperty("error", out var error)) throw new InvalidOperationException(error.GetString());
+                var spans = payload.GetProperty("offsets");
+                int count = spans.GetArrayLength();
+                bool more = payload.GetProperty("more").GetBoolean();
+                if (count % 2 != 0 || count > 8192 || more && count == 0 || offset + count > draft.Text.Length)
+                    throw new InvalidDataException(UiText.Get("无效的模块引用位置。"));
+                var values = spans.EnumerateArray();
+                while (values.MoveNext())
+                {
+                    int start = values.Current.GetInt32();
+                    values.MoveNext();
+                    references.Add(new(module, start, values.Current.GetInt32()));
+                }
+                if (!more) break;
+                offset += count;
+            }
+        }
+        return references;
+    }
     internal async Task<JsonElement> CaptureInsertionAsync(string module)
     {
         var reply = await Browser.RequestAsync("captureInsertion", "insertionCaptured", new Dictionary<string, object?> { ["module"] = module });

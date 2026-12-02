@@ -172,7 +172,7 @@ public sealed partial class MainWindow
         {
             CloseScriptNetworkPanel();
             _scriptWindow = null; _scriptPage = null; _scriptContent = null; _modulePicker = null; _scriptStatus = null; _scriptDiagnostics = null; _scriptRecovery = null; _scriptClosing = false;
-            _scriptApiMigration = null;
+            _scriptApiMigration = null; _renameScriptMenu = null;
             _scriptExecution = null; _scriptRunMenu = null; _scriptEventButton = null; _scriptApplyButton = null; _scriptFileTab = null;
             _scriptEditorPane = null; _scriptOutputSplitter = null; _scriptConsoleToggle = null;
             _scriptModuleGroups.Clear(); _scriptNavigationSelection = null;
@@ -286,7 +286,7 @@ public sealed partial class MainWindow
                 old = new(old.Modules, old.EntryModules, old.Revision, old.BindingRevision, 4,
                     old.Bindings.Select(b => b.Module == "main" ? new ScriptBinding("main", "initialization") : b).Distinct());
             if (old.Modules.ContainsKey(id)) throw new ArgumentException(UiText.Get("模块 ID 已存在。"));
-            if (id.Length is < 1 or > 128 || id is "." or ".." || id.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-' or '.')))
+            if (!ScriptModuleSet.IsValidModuleId(id))
                 throw new ArgumentException(UiText.Get("模块 ID 须为 1–128 个英文字母、数字、下划线、连字符或点，且不能仅为 . 或 ..。"));
             var description = dialog.String("description").Trim();
             if (description.Length > ScriptModuleSet.MaximumDescriptionLength)
@@ -354,11 +354,12 @@ public sealed partial class MainWindow
         if (!await CommitEditorsAsync(validateTypeScript: true)) return;
         if (!ScriptActionsCurrent || action is null || !_availableScriptActions.Contains(action)) throw new InvalidOperationException(UiText.Get("请先加载脚本并选择操作。"));
         var document = Document;
-        _status.Text = UiText.Get("正在执行：") + action.Name;
+        var label = ActionLabelWithId(action.Name);
+        _status.Text = UiText.Get("正在执行：") + label;
         await ScriptWorkAsync(async token =>
         {
             var result = await Task.Run(() => document.RunAction(action.Name, token), token);
-            _status.Text = UiText.Format($"已执行：{action.Name}") + (result.Changed ? UiText.Get("（可撤销）") : UiText.Get("（无变更）"));
+            _status.Text = UiText.Format($"已执行：{label}") + (result.Changed ? UiText.Get("（可撤销）") : UiText.Get("（无变更）"));
         });
     }
     private async Task ScriptWorkAsync(Func<CancellationToken, Task> work)

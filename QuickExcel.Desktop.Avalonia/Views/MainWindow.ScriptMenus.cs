@@ -10,6 +10,7 @@ namespace QuickExcel.Desktop.Avalonia;
 public sealed partial class MainWindow
 {
     private MenuItem? _scriptRunMenu;
+    private MenuItem? _renameScriptMenu;
     private Button? _scriptEventButton;
     private Button? _scriptApplyButton;
     private TextBlock? _scriptFileTab;
@@ -21,7 +22,9 @@ public sealed partial class MainWindow
         MenuItem Item(MenuItem parent, string label, Func<Task> action)
         { var item = CommandMenu(UiText.Get(label), action, requiresWorkbook: false, mutation: false); parent.Items.Add(item); return item; }
         var file = Group("文件");
-        Item(file, "添加模块", AddScriptModuleAsync); Item(file, "保存", async () => await SaveAsync(false));
+        Item(file, "添加模块", AddScriptModuleAsync);
+        _renameScriptMenu = Item(file, "重命名模块…", () => RenameScriptModuleAsync(_selectedModule));
+        Item(file, "保存", async () => await SaveAsync(false));
         file.Items.Add(new Separator());
         _scriptApiMigration = Item(file, "确认使用 API v4", MigrateScriptApiAsync);
         Item(file, "移除全部脚本", RemoveScriptsAsync);
@@ -49,7 +52,7 @@ public sealed partial class MainWindow
         _scriptRunMenu.Items.Clear();
         foreach (var action in _availableScriptActions)
         {
-            var item = CommandMenu(action.Name, () => RunScriptActionAsync(action));
+            var item = CommandMenu(ActionLabelWithId(action.Name), () => RunScriptActionAsync(action));
             if (!string.IsNullOrWhiteSpace(action.Description)) ToolTip.SetTip(item, action.Description);
             _scriptRunMenu.Items.Add(item);
         }
@@ -85,6 +88,7 @@ public sealed partial class MainWindow
     private void RefreshScriptEditorHeader()
     {
         var modules = Document.Snapshot.ScriptModules;
+        if (_renameScriptMenu is not null) _renameScriptMenu.IsEnabled = _selectedDefinition is null && CanRenameScriptModule;
         if (_scriptApplyButton is not null) _scriptApplyButton.IsEnabled = CanApplyScriptsFromEditor;
         if (_scriptFileTab is not null) _scriptFileTab.Text = _selectedDefinition ?? Path.GetFileName(modules.Modules[_selectedModule].Path);
         if (_scriptEventButton is not null)

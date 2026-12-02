@@ -28,11 +28,15 @@
 | --- | --- | --- | --- |
 | 主入口 | `initialization`，最多一个 | 可选导出的 `main(workbook, host)`，支持 async / Promise | 每次应用脚本，或打开工作簿后获准启用脚本时一次 |
 | UDF | `formula-functions` | 导出的同步函数 | 公式求值 |
-| Actions | `actions` | 必须导出 `main(workbook, host)`，支持 async / Promise，模块 ID 为操作名 | 用户执行操作 |
+| Actions | `actions` | 必须导出 `main(workbook, host)`，支持 async / Promise。按模块逻辑 ID 执行，可设置操作显示名称 | 用户执行操作 |
 | Events | `events` | 导出的约定名称处理器 | 对应事件派发 |
 | Common | 无绑定、不是根入口 | 按逻辑 ID `import` | 被所在上下文的模块依赖加载 |
 
 v4 每个入口只绑定一个角色。UDF、Actions、Events 都是各自上下文的加载根，不需要主入口导入。模块顶层用于声明和依赖初始化；依赖主入口状态的工作簿操作应写在动作或事件函数体内。模块按 ES 模块规则加载，再运行主入口函数，最后才允许动作和事件执行。
+
+在 10.6.0 的脚本编辑器中，选中模块后可通过“文件 → 重命名模块…”或模块的右键菜单修改逻辑 ID。编辑器保留原目录，用新 ID 和原脚本语言生成文件名，并更新入口、用途绑定、静态导入和再导出。v4 UDF 自动生成的公式函数名包含模块 ID，修改这类模块的 ID 后，需要同步调整工作簿中引用旧函数名的公式。
+
+Actions 的“操作显示名称”可以单独填写中文，例如将 `importRecords` 显示为“导入核查记录”。留空时操作列表显示逻辑 ID。只修改显示名称会保留已有文件名、导入引用和执行 ID。修改后重新应用脚本；已签署的工作簿需要重新签署并保存。
 
 Windows 与 macOS 沿用独立的 UDF 与 Actions/Events 持久隔离 worker（macOS 复用实现见 [67](67-avalonia-platforms.md)）。主入口只属于 Actions/Events；UDF 不加载或导入主入口、Actions、Events，Actions/Events 也不能导入 UDF 根模块；双方可分别实例化 Common。全局对象和模块闭包跨成功的调用与重算保留，但不跨工作簿、授权周期或重新打开保留。UDF 只从公式参数获取输入，不能读取主入口设置的状态。
 

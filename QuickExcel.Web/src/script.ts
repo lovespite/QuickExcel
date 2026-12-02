@@ -18,7 +18,7 @@ import declarations from './quickexcel.d.ts';
 import builtinDeclarations from '../../artifacts/script-libraries/declarations.json';
 import { start, post, request, fail, fromBase64, toBase64, hash, Message } from './bridge';
 
-type Model = { model: monaco.editor.ITextModel; version: number; accepted: number; state: monaco.editor.ICodeEditorViewState | null };
+type Model = { model: monaco.editor.ITextModel; version: number; accepted: number; state: monaco.editor.ICodeEditorViewState | null; originalText?: string };
 const models = new Map<string, Model>();
 const definitions = new Map<string, { model: monaco.editor.ITextModel; state: monaco.editor.ICodeEditorViewState | null }>();
 const workers = new Set<Worker>();
@@ -31,6 +31,7 @@ let scheduled: ReturnType<typeof setTimeout> | undefined;
 let sync: Promise<void> = Promise.resolve();
 let receive: { module: string; count: number; totalBytes: number; sha256: string; transfer: string; next: number; written: number; bytes: Uint8Array } | undefined;
 let totalSourceBytes = 0;
+let referenceScan: { module: string; id: string; offsets: number[] } | undefined;
 const status = document.getElementById('status')!;
 const assistanceButtons = [...document.querySelectorAll<HTMLButtonElement>('button[data-action]')];
 const baseUri = `file:///quickexcel/${new URLSearchParams(location.hash.slice(1)).get('document')}/`;
@@ -197,7 +198,9 @@ async function loadChunk(payload: any) {
   if (r.next === count) {
     if (r.written !== totalBytes || await hash(r.bytes) !== sha256.toLowerCase()) throw new Error('Source checksum mismatch');
     totalSourceBytes += totalBytes; if (totalSourceBytes > 1048576) throw new Error('Source budget exceeded');
-    models.get(module)!.model.setValue(new TextDecoder('utf-8', { fatal: true }).decode(r.bytes)); receive = undefined;
+    const item = models.get(module)!;
+    item.originalText = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(r.bytes);
+    item.model.setValue(item.originalText); receive = undefined;
   }
 }
 async function handle(message: Message) {
@@ -267,6 +270,32 @@ async function handle(message: Message) {
     throw new Error('Unknown test operation');
   }
   switch (message.type) {
+    case 'moduleReferences': {
+      const item = models.get(p.module);
+      try {
+        if (!initialized || !locked || readOnly || !item || item.version !== p.version || item.accepted !== p.version ||
+            !(models.has(p.id) || Object.hasOwn(builtinDeclarations.paths, p.id)) || !Number.isSafeInteger(p.offset) || p.offset < 0)
+          throw new Error('Stale module reference request');
+        if (p.offset === 0) {
+          const getWorker = await languageWorker(item.model);
+          const worker = await getWorker(item.model.uri);
+          const offsets: number[] = await worker.getModuleReferences(item.originalText ?? item.model.getValue(),
+            item.model.getLanguageId() === 'typescript', p.id);
+          referenceScan = { module: p.module, id: p.id, offsets };
+        }
+        if (!referenceScan || referenceScan.module !== p.module || referenceScan.id !== p.id || p.offset > referenceScan.offsets.length)
+          throw new Error('Stale module reference scan');
+        // Bound each Web bridge reply even when a single source contains many imports.
+        const offsets = referenceScan.offsets.slice(p.offset, p.offset + 8192);
+        const more = p.offset + offsets.length < referenceScan.offsets.length;
+        if (!more) referenceScan = undefined;
+        post('moduleReferencesFound', { offsets, more }, message.requestId);
+      } catch (error) {
+        referenceScan = undefined;
+        post('moduleReferencesFound', { error: String(error).slice(0, 500) }, message.requestId);
+      }
+      return;
+    }
     case 'captureInsertion': {
       const accepted = initialized && !disposed && !readOnly && !locked && !composing && !selectedDefinition && selected === p.module;
       post('insertionCaptured', { accepted, anchor: accepted ? { module: selected, version: models.get(selected!)!.version, position: editor.getPosition() } : null }, message.requestId); return;
@@ -328,6 +357,7 @@ async function handle(message: Message) {
       initialized = true;
       for (const [id, item] of models) item.model.onDidChangeContent(() => {
         if (locked || readOnly || disposed) { fail(new Error('Unexpected read-only edit')); return; }
+        item.originalText = undefined;
         item.version++; post('draftChanged', { module: id, version: item.version }); schedule();
       });
       select(p.module);
@@ -343,7 +373,7 @@ async function handle(message: Message) {
       setLocked(true); if (scheduled !== undefined) { clearTimeout(scheduled); scheduled = undefined; }
       await enqueue(); post('draftAck', { versions: Object.fromEntries([...models].map(([id, m]) => [id, m.accepted])) }, message.requestId); return;
     }
-    case 'releaseDraft': setLocked(false); post('released', {}, message.requestId); return;
+    case 'releaseDraft': referenceScan = undefined; setLocked(false); post('released', {}, message.requestId); return;
     case 'select': if (!initialized || composing) throw new Error('Cannot switch during composition'); select(p.module); post('selected', {}, message.requestId); return;
     case 'definition': {
       if (!initialized || composing) throw new Error('Cannot switch during composition');

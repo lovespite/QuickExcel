@@ -61,7 +61,7 @@ public static class ScriptSignatures
     {
         try
         {
-            if (modules.Signature is not { } signature || signature.Version != (modules.HasTypeScript ? 2 : 1) ||
+            if (modules.Signature is not { } signature || signature.Version != SignatureVersion(modules) ||
                 signature.Certificate is null || signature.Certificate.Length > 24 * 1024 || signature.Value is null || signature.Value.Length > 4096) return false;
             var der = Convert.FromBase64String(signature.Certificate);
             using var certificate = X509CertificateLoader.LoadCertificate(der);
@@ -93,7 +93,7 @@ public static class ScriptSignatures
             value = ec.SignData(Payload(modules, algorithm, certificate), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
         if (certificate.RawData.Length > 16 * 1024 || value.Length > 2048) throw new CryptographicException(MessageText.Get("证书或签名超过容量限制。"));
-        return new(modules.HasTypeScript ? 2 : 1, algorithm, encoded, Convert.ToBase64String(value));
+        return new(SignatureVersion(modules), algorithm, encoded, Convert.ToBase64String(value));
     }
 
     public static ScriptSignatureVerification Verify(ScriptModuleSet modules, IEnumerable<string>? trustedFingerprints = null) =>
@@ -105,7 +105,7 @@ public static class ScriptSignatures
         if (modules.Signature is not { } signature) return new(ScriptSignatureStatus.Unsigned, MessageText.Get("脚本未签名；需要手动运行。"));
         try
         {
-            if (signature.Version != (modules.HasTypeScript ? 2 : 1) || signature.Algorithm is not (RsaAlgorithm or EcAlgorithm) ||
+            if (signature.Version != SignatureVersion(modules) || signature.Algorithm is not (RsaAlgorithm or EcAlgorithm) ||
                 signature.Certificate is null || signature.Certificate.Length > 24 * 1024 || signature.Value is null || signature.Value.Length > 4096)
                 throw new CryptographicException(MessageText.Get("不支持的签名格式或签名超过容量限制。"));
             var der = Convert.FromBase64String(signature.Certificate);
@@ -171,6 +171,10 @@ public static class ScriptSignatures
             throw new CryptographicException(MessageText.Get("证书不允许数字签名。"));
     }
 
+    // Preserve the historical JS and TS payloads until a workbook uses an Action display name.
+    private static int SignatureVersion(ScriptModuleSet modules) =>
+        modules.Modules.Values.Any(m => m.ActionDisplayName.Length > 0) ? 3 : modules.HasTypeScript ? 2 : 1;
+
     // BinaryWriter uses length-prefixed strict UTF-8 strings and little-endian Int32 counts.
     // Revisions, cell values and caches are deliberately excluded. Certificate substitution is bound too.
     private static byte[] Payload(ScriptModuleSet modules, string algorithm, X509Certificate2 certificate)
@@ -178,13 +182,18 @@ public static class ScriptSignatures
         using var buffer = new MemoryStream();
         using (var writer = new BinaryWriter(buffer, new UTF8Encoding(false, true), true))
         {
-            writer.Write("QuickExcel.ScriptSignature"); writer.Write(modules.HasTypeScript ? 2 : 1); writer.Write(algorithm);
+            var version = SignatureVersion(modules);
+            writer.Write("QuickExcel.ScriptSignature"); writer.Write(version); writer.Write(algorithm);
             writer.Write(Convert.ToHexString(SHA256.HashData(certificate.RawData)));
             writer.Write(modules.ScriptApiVersion);
-            if (modules.HasTypeScript) writer.Write(ScriptModuleSet.TypeScriptOptions);
+            if (version >= 2) writer.Write(modules.HasTypeScript ? ScriptModuleSet.TypeScriptOptions : "");
             writer.Write(modules.Modules.Count);
             foreach (var (id, module) in modules.Modules.OrderBy(m => m.Key, StringComparer.Ordinal))
-            { writer.Write(id); writer.Write(module.Path); writer.Write(module.Source); writer.Write(module.Description); if (modules.HasTypeScript) writer.Write(module.Language == ScriptLanguage.TypeScript ? "typescript" : "javascript"); }
+            {
+                writer.Write(id); writer.Write(module.Path); writer.Write(module.Source); writer.Write(module.Description);
+                if (version >= 2) writer.Write(module.Language == ScriptLanguage.TypeScript ? "typescript" : "javascript");
+                if (version == 3) writer.Write(module.ActionDisplayName);
+            }
             writer.Write(modules.EntryModules.Length);
             foreach (var entry in modules.EntryModules) writer.Write(entry);
             writer.Write(modules.Bindings.Length);

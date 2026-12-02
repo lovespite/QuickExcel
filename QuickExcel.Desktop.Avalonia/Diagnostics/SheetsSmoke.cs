@@ -11,6 +11,7 @@ using Avalonia.VisualTree;
 using QuickExcel.Core;
 using QuickExcel.Domain;
 using QuickExcel.Presentation;
+using QuickExcel.Storage;
 
 namespace QuickExcel.Desktop.Avalonia;
 
@@ -31,9 +32,28 @@ public sealed partial class MainWindow
             using var image = new RenderTargetBitmap(new PixelSize((int)view.Bounds.Width, (int)view.Bounds.Height), new Vector(96, 96));
             image.Render(view); image.Save(file, PngBitmapEncoderOptions.Default);
         }
-        async Task Idle() { await _operation; await Layout(); }
+        async Task Idle()
+        {
+            for (var attempt = 0; attempt < 100; attempt++)
+            {
+                await _operation; await Layout();
+                if (!_working && !_workspace.IsBusy)
+                {
+                    if (!_calculationPending) return;
+                    await PerformAsync(CalculatePendingAsync);
+                }
+                await Task.Delay(10);
+            }
+            throw new TimeoutException("Sheet checks did not become idle.");
+        }
         ListBoxItem Tab(SheetId id) => _sheets.GetVisualDescendants().OfType<ListBoxItem>().Single(tab => ((SheetItem)tab.DataContext!).Id == id);
         using var mouse = new Pointer(201, PointerType.Mouse, true); ulong time = 0;
+        void DoubleClick(Control source)
+        {
+            var press = new PointerPressedEventArgs(source, mouse, source, new(4, 4), ++time,
+                new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 2);
+            source.RaiseEvent(new TappedEventArgs(DoubleTappedEvent, press));
+        }
         Point At(Control tab, double fraction) => tab.TranslatePoint(new Point(tab.Bounds.Width * fraction, tab.Bounds.Height / 2), this)!.Value;
         void Down(Control tab) => tab.RaiseEvent(new PointerPressedEventArgs(tab, mouse, this, At(tab, .5), ++time,
             new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
@@ -50,6 +70,8 @@ public sealed partial class MainWindow
         try
         {
             _workspace.New(); ShowBook(); await Layout();
+            Check(!_scrollSheetsBack.IsEnabled && !_scrollSheetsForward.IsEnabled, "Both scroll arrows are disabled when a single sheet fits");
+            Capture(_sheetStrip, Path.Combine(directory, "sheet-strip-single.png"));
             var first = Document.Snapshot.ActiveSheetId;
             _grid.BeginEdit(); _grid.CellEditor.Text = "原表内容";
             Click(_addSheetButton); await Idle(); var hidden = Document.Snapshot.ActiveSheetId;
@@ -79,6 +101,8 @@ public sealed partial class MainWindow
             Down(Tab(first)); Up(At(Tab(first), .5)); await Idle();
             Check(Document.Snapshot.ActiveSheetId == first && Document.Snapshot.Revision == revision, "Click selects the tab without writing history");
 
+            var targetCell = new CellPosition(2, 3);
+            Document.Session.UpdateNavigation(first, targetCell);
             var secret = Document.AddSheet("内部").Id;
             await ExecuteAsync(new SetSheetVisibilityCommand(secret, SheetVisibility.VeryHidden)); await Layout();
             var mainMenu = MenuEntry(((MenuItem)_menu.Items[2]!).Items, "工作表管理器");
@@ -123,16 +147,35 @@ public sealed partial class MainWindow
                 Check(Document.Snapshot.Sheets.All(s => s.Id != hiddenCopy.Id) && Selected() == secret && !Action("隐藏").IsEnabled, "Delete selects the next entry and very hidden sheets keep their visibility restriction");
                 Click(Action("新建")); await Layout(); Check(Selected() == Document.Snapshot.ActiveSheetId && list.ItemCount == 5, "Manager creates and selects a new sheet");
                 search.Text = "库存"; await Layout();
-                Capture(manager, Path.Combine(directory, "sheet-manager.png")); manager.Close();
+                Capture(manager, Path.Combine(directory, "sheet-manager.png"));
+                TextBlock RowLabel(SheetId id) => list.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == Document.Snapshot.GetSheet(id).Name);
+                list.SelectedItem = Document.Snapshot.GetSheet(third);
+                revision = Document.Snapshot.Revision;
+                var before = Document.Snapshot.ActiveSheetId;
+                DoubleClick(list);
+                Check(manager.IsVisible && Document.Snapshot.ActiveSheetId == before, "Double-clicking list whitespace keeps the manager open");
+                foreach (var id in new[] { hidden, secret })
+                {
+                    DoubleClick(RowLabel(id));
+                    Check(manager.IsVisible && Document.Snapshot.ActiveSheetId == before && Document.Snapshot.GetSheet(id).Visibility != SheetVisibility.Visible,
+                        "Double-clicking a hidden row preserves its visibility and the active sheet");
+                }
+                DoubleClick(RowLabel(first));
+                Check(!manager.IsVisible, "Double-clicking a visible row closes the manager");
             };
             Click(managerButton); await Idle();
             Check(_dialogDriver is null && _status.Text != "对话框专项检查失败。", "Manager opens from the strip");
+            Check(Document.Snapshot.ActiveSheetId == first && (_sheets.SelectedItem as SheetItem)?.Id == first &&
+                _grid.Current.Row == targetCell.Row && _grid.Current.Column == targetCell.Column && Document.Snapshot.Revision == revision,
+                "Double-click activates the clicked sheet at its saved cell without writing history");
             foreach (var entry in new[] { mainMenu, contextMenu })
             {
                 var opened = false;
                 _dialogDriver = dialog => { opened = dialog is SheetManagerDialog; dialog.Close(); return Task.CompletedTask; };
                 Choose(entry); await Idle(); Check(opened, "Menu entry opens the manager");
             }
+            var readOnlyFile = Path.Combine(directory, "sheet-navigation.xlsq");
+            new TypedWorkbookStorage().Save(readOnlyFile, Document.Snapshot);
             for (var i = 0; i < 24; i++) Document.AddSheet($"滚动工作表 {i + 1:D2}");
             Synchronize(); await Layout();
             foreach (var placement in new[] { SheetNavigationPlacement.Bottom, SheetNavigationPlacement.Left, SheetNavigationPlacement.Right })
@@ -156,6 +199,18 @@ public sealed partial class MainWindow
                     Capture(this, Path.Combine(directory, "sheet-tabs.png"));
                 }
             }
+            await Idle();
+            await _workspace.OpenAsync(new(readOnlyFile), readOnly: true); ShowBook(); await Layout();
+            _dialogDriver = async manager =>
+            {
+                await Layout();
+                var list = manager.GetVisualDescendants().OfType<ListBox>().Single();
+                var target = list.GetVisualDescendants().OfType<ListBoxItem>().Single(i => i.Content is WorksheetSnapshot sheet && sheet.Id == third);
+                DoubleClick(target);
+                Check(!manager.IsVisible, "Double-clicking the row container also closes the manager");
+            };
+            Click(managerButton); await Idle();
+            Check(Document.IsReadOnly && !Document.IsDirty && Document.Snapshot.ActiveSheetId == third, "Read-only workbooks allow sheet navigation from the manager");
         }
         catch (Exception ex) { failure = ex; }
         await File.WriteAllTextAsync(Path.Combine(directory, "result.json"), JsonSerializer.Serialize(new { passed = failure is null, checks, error = failure?.ToString() }, new JsonSerializerOptions { WriteIndented = true }));

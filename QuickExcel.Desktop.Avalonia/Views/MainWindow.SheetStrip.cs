@@ -24,8 +24,9 @@ public sealed partial class MainWindow
     private readonly Canvas _sheetDropOverlay = new() { IsHitTestVisible = false };
     private readonly Border _sheetDropMarker = new() { Background = Brushes.SeaGreen, IsVisible = false };
     private readonly Button _addSheetButton = TabButton(UiText.Get("新建工作表"), "+");
-    private readonly Button _scrollSheetsBack = TabButton(UiText.Get("向前滚动标签"), "‹");
-    private readonly Button _scrollSheetsForward = TabButton(UiText.Get("向后滚动标签"), "›");
+    private static readonly Geometry SheetScrollChevron = Geometry.Parse("M0 1.25 L1.25 0 L7.25 6 L1.25 12 L0 10.75 L4.75 6 Z");
+    private readonly Button _scrollSheetsBack = SheetScrollButton(UiText.Get("向前滚动标签"));
+    private readonly Button _scrollSheetsForward = SheetScrollButton(UiText.Get("向后滚动标签"));
     private readonly DispatcherTimer _sheetDragScroll = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly Cursor _moveSheetCursor = new(StandardCursorType.DragMove);
     private readonly Cursor _copySheetCursor = new(StandardCursorType.DragCopy);
@@ -41,6 +42,21 @@ public sealed partial class MainWindow
             FontSize = 20, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
             Background = Brushes.Transparent, BorderThickness = new(0) };
         ToolTip.SetTip(button, title); AutomationProperties.SetName(button, title);
+        return button;
+    }
+
+    private static Button SheetScrollButton(string title)
+    {
+        var button = TabButton(title, new PathIcon { Data = SheetScrollChevron, Width = 7.25, Height = 12 });
+        button.Width = button.Height = 26;
+        button.MinWidth = 0;
+        button.Margin = new(1, 0);
+        button.CornerRadius = new(5);
+        button.Foreground = Brush.Parse("#46525B");
+        button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse("#EDF1F3");
+        button.Resources["ButtonBackgroundPressed"] = Brush.Parse("#DCE3E7");
+        button.Resources["ButtonBackgroundDisabled"] = Brushes.Transparent;
+        button.Resources["ButtonForegroundDisabled"] = Brush.Parse("#A5ADB3");
         return button;
     }
 
@@ -90,7 +106,8 @@ public sealed partial class MainWindow
         _sheetTabsAndAdd.HorizontalAlignment = vertical ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
         _sheetTabsAndAdd.VerticalAlignment = vertical ? VerticalAlignment.Top : VerticalAlignment.Stretch;
         _sheets.VerticalAlignment = vertical ? VerticalAlignment.Stretch : VerticalAlignment.Center;
-        _scrollSheetsBack.Content = vertical ? "⌃" : "‹"; _scrollSheetsForward.Content = vertical ? "⌄" : "›";
+        ((PathIcon)_scrollSheetsBack.Content!).RenderTransform = new RotateTransform(vertical ? -90 : 180);
+        ((PathIcon)_scrollSheetsForward.Content!).RenderTransform = new RotateTransform(vertical ? 90 : 0);
         ScrollViewer.SetHorizontalScrollBarVisibility(_sheets, vertical ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Hidden);
         ScrollViewer.SetVerticalScrollBarVisibility(_sheets, vertical ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Disabled);
         _sheets.ItemsPanel = new FuncTemplate<Panel?>(() => new StackPanel { Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal });
