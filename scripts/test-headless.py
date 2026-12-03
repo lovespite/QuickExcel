@@ -222,7 +222,39 @@ def test_typescript(run, root, book):
     assert book.read_bytes() == original
 
 
+def test_console(cli, root):
+    script = root / "console.js"
+    script.write_text("""
+console.info("loaded");
+export function main() {
+  console.log("中文", { value: 42 });
+  console.debug("debug");
+  console.warn("warning");
+  console.error("fault");
+  throw Error("failed after logging");
+}
+""", encoding="utf-8")
+    p = subprocess.run([cli, "run", script], capture_output=True, encoding="utf-8", timeout=15)
+    assert p.returncode == 1 and "failed after logging" in p.stderr, p
+    assert p.stdout.splitlines()[:-1] == ["[info] loaded", "中文 {value: 42}", "[debug] debug"], p
+    assert p.stderr.splitlines()[:2] == ["[warn] warning", "[error] fault"], p
+    script.write_text(r"""
+export function main() {
+  console.log("\x1b" + "中".repeat(3000));
+  for (let i = 1; i <= 105; ++i) console.log(i);
+}
+""", encoding="utf-8")
+    p = subprocess.run([cli, "run", script], capture_output=True, timeout=15)
+    assert p.returncode == 0 and len(p.stdout.splitlines()) == 101, p
+    assert b"\x1b" not in p.stdout and len(p.stdout.splitlines()[0]) <= 4000
+    # A watchdog interruption discards the worker and its buffered logs.
+    script.write_text('export function main() { console.log("before timeout"); while(true) {} }', encoding="utf-8")
+    p = subprocess.run([cli, "run", script], capture_output=True, timeout=15)
+    assert p.returncode == 1 and p.stdout.splitlines()[0] == b"before timeout", p
+
+
 def test(cli, root, offline):
+    test_console(cli, root)
     def run(code, *args, env=None, cwd=None):
         result = subprocess.run([cli, *args], capture_output=True, timeout=90, env=env, cwd=cwd)
         assert result.returncode == code, (args, result.returncode, result.stdout, result.stderr)

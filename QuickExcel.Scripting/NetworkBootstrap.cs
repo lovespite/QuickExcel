@@ -423,7 +423,7 @@ public sealed partial class JscSession
             actionProgress = { pending: true, requests: [], patch: null, error: null };
             const progress = actionProgress;
             startUserFiles(automatic && request.allowUserFiles === true && name !== '@initialize');
-            const cleanup = () => { activeModel = false; fetchAllowed = false; endUserFiles(); releaseFileContext(); };
+            const cleanup = () => { streamConsole = false; activeModel = false; fetchAllowed = false; endUserFiles(); releaseFileContext(); };
             const fail = error => {
                 let message = 'Action Promise rejected.';
                 try {
@@ -440,6 +440,7 @@ public sealed partial class JscSession
                 progress.error = message.slice(0, 4000); progress.pending = false; cleanup();
             };
             try {
+                streamConsole = request.streamConsole === true;
                 let promise;
                 if (name === '@initialize') {
                     if (initialized) throw new ScriptError('InvalidReference', '主入口在本次授权中已经运行。');

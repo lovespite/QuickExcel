@@ -21,8 +21,25 @@ public sealed class ScriptWorkerActionExecutor(string? executablePath = null, Au
         return new(new Dictionary<string, ScriptModule> { ["__console__"] = new("scripts/console.js", text) }, ["__console__"],
             scriptApiVersion: 4, bindings: [new("__console__", "actions")]);
     }
-    private ScriptWorkerLease Create(ScriptActionRequest request, CancellationToken token, TimeSpan? timeLimit = null) => SharedScriptWorkers.Acquire(_executable,
-        new ScriptRuntimeRequest(ExecutionModules(request), request.Stamp, timeLimit ?? TimeSpan.FromSeconds(5), token) { RuntimeLifetime = request.RuntimeLifetime }, actions: true);
+    private bool _moduleLogsPrinted;
+    private ScriptWorkerLease Create(ScriptActionRequest request, CancellationToken token, TimeSpan? timeLimit = null)
+    {
+        var lease = SharedScriptWorkers.Acquire(_executable,
+            new ScriptRuntimeRequest(ExecutionModules(request), request.Stamp, timeLimit ?? TimeSpan.FromSeconds(5), token) { RuntimeLifetime = request.RuntimeLifetime }, actions: true);
+        // Module evaluation precedes the live model bridge. Drain its bounded
+        // logs once, before the next round clears them. An external job owns this executor.
+        if (!_moduleLogsPrinted && automation?.ConsoleOutput is { } print)
+        {
+            try
+            {
+                foreach (var line in lease.Runtime.GetLogs())
+                    print(line.StartsWith("[warn] ", StringComparison.Ordinal) || line.StartsWith("[error] ", StringComparison.Ordinal), line);
+                _moduleLogsPrinted = true;
+            }
+            catch { lease.Dispose(); throw; }
+        }
+        return lease;
+    }
 
     public IReadOnlyList<ScriptActionDescriptor> List(ScriptActionRequest request, CancellationToken cancellationToken)
     {
@@ -93,8 +110,24 @@ public sealed class ScriptWorkerActionExecutor(string? executablePath = null, Au
         var allowFiles = isAction && request.Snapshot.ScriptModules.ScriptApiVersion == 4;
         using var files = allowFiles ? new ScriptUserFiles(request, deadlines.Begin, runtime.RoundCancellation, automation) : null;
         var networkRequests = 0;
+        var consoleOutput = isAction || request.Name == "@initialize" ? automation?.ConsoleOutput : null;
+        int consoleLines = 0;
         ModelReply HostCall(ModelCall call)
         {
+            if (call.Request.ValueKind == JsonValueKind.Object && call.Request.TryGetProperty("method", out var operation) &&
+                operation.GetString() == "console.write")
+            {
+                if (consoleOutput is null || call.OperationId != request.OperationId || ++consoleLines > WorkerProtocol.MaxLogs ||
+                    call.Request.EnumerateObject().Count() != 2 || !call.Request.TryGetProperty("args", out var line) ||
+                    line.ValueKind != JsonValueKind.Array || line.GetArrayLength() != 2 ||
+                    line[0].ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+                    line[1].ValueKind != JsonValueKind.String || line[1].GetString() is not { Length: <= WorkerProtocol.MaxLogBytes } message)
+                    throw new ProtocolException("Invalid console request.");
+                linked.Token.ThrowIfCancellationRequested();
+                request.RuntimeLifetime.ThrowIfCancellationRequested();
+                consoleOutput(line[0].GetBoolean(), message);
+                return new(call.OperationId, call.Sequence, true, WorkerProtocol.EncodePayload<string?>(null), null);
+            }
             if (call.Request.ValueKind == JsonValueKind.Object && call.Request.TryGetProperty("method", out var fsMethod) &&
                 fsMethod.GetString() == "fs.call")
             {
@@ -135,6 +168,7 @@ public sealed class ScriptWorkerActionExecutor(string? executablePath = null, Au
             AllowUserFiles = allowFiles,
             OmitWorkbook = isAction && automation is { HasInput: false },
             SelectOutput = isAction && automation is { HasExplicitOutput: true },
+            StreamConsole = consoleOutput is not null,
             MaxNetworkBodyBytes = networkOptions.BodyLimitBytes,
             AllowNetwork = request.ConsoleSource is null && request.Event is null && !request.Name.StartsWith('@') &&
                 request.Snapshot.ScriptModules.EntriesFor("actions").Contains(request.Name),

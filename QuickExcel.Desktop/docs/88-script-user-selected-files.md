@@ -109,18 +109,20 @@ declare namespace QuickExcel {
   interface DirectoryHandle extends FsHandle {
     readonly type: "directory";
     entries(): AsyncIterable<FsEntryInfo>;
-    getFile(name: string, options?: { fileMode?: FileMode; fileAccess?: FileAccess }):
+    getFile(path: string, options?: { fileMode?: FileMode; fileAccess?: FileAccess }):
       Promise<FileHandle>;
-    getDirectory(name: string, options?: { create?: boolean }): Promise<DirectoryHandle>;
-    mkdir(name: string): Promise<DirectoryHandle>;
-    createFile(name: string): Promise<FileHandle>;
+    getDirectory(path: string, options?: { create?: boolean }): Promise<DirectoryHandle>;
+    mkdir(path: string): Promise<DirectoryHandle>;
+    createFile(path: string): Promise<FileHandle>;
     removeEntry(name: string, options?: { recursive?: boolean }): Promise<void>;
   }
 }
 ```
 
 - `name` 和 `type` 可直接读取。`stat()` 查询当前已发布状态。目录大小和平台未提供的时间返回 `null`。尚未创建的保存目标返回 `exists: false`，大小、时间均为 `null`；已存在的空文件大小为 0。原有对象被调换后，旧句柄报告失效。流的 `length` 单独反映草稿。
-- `entries()` 分页枚举直接子项，返回元数据。访问孙辈时在子目录句柄上继续调用相同方法，无需再次选择。仅接受一个直接子项名，不接收绝对路径、相对路径串或父目录引用。枚举不保证排序；读目录期间发生修改时允许报告冲突。
+- `entries()` 分页枚举直接子项，返回元数据。枚举不保证排序；读目录期间发生修改时允许报告冲突。
+- 12.2.0 起，`mkdir`、`getDirectory`、`getFile` 和 `createFile` 接受以 `/` 分隔的相对路径，返回末级句柄，`name` 仅含末级名称。绝对路径、反斜杠、空段、`.` 和 `..` 均被拒绝。宿主先校验全部名称和路径深度，再逐级检查目录身份与权限。
+- `await dir.mkdir("test/sub/sub")` 和 `await dir.getDirectory("test/sub/sub", { create: true })` 会创建缺失的各级目录。后续操作失败或取消时，已创建的目录保留。`getDirectory` 默认只打开已有目录。`await dir.getFile("test/sub/sub/input.xlsx")` 和 `await dir.createFile("test/sub/sub/output.xlsx")` 都要求父目录已存在。
 - 12.0.0 起，`await dir.mkdir(name)` 创建子目录或返回已有目录。`await dir.createFile(name)` 取得新文件的可写句柄，已有同名目标时报冲突。取得句柄时尚未写入文件，发布时仍要求目标不存在。CLI 可通过 `await host.fs.getScopeDirectory()` 取得 `--safe-scope` 授权的目录。
 - `r` 允许列举和读取；`w` 允许按已知名称打开、创建和写入；`rw` 合并两者。基本元数据随取得的句柄可读。`getFile` 默认 `open` 并继承目录的读写权限，显式请求只能收窄。子文件沿用上表的打开规则；目录写授权涵盖其下文件覆盖。`getDirectory(name, { create: true })` 在已有同名目录时返回该目录，新建子目录须有写权限，名称被文件占用则报冲突。
 - 删除只接受父目录句柄加子项名，须有 `allowDelete`。默认能删文件或空目录，非空目录须显式给出 `{ recursive: true }`。没有删除所选根或从单独选中的文件反查父目录的接口。`release()` 释放这个句柄，已打开的流和已取得的子句柄分别管理；所有授权随 Action 统一到期。
@@ -308,7 +310,7 @@ export async function main(workbook: QuickExcel.Workbook, host: QuickExcel.Host)
 ## 宿主接入与验收
 
 1. **选择与身份。** Core 定义脚本专用选择端口，Avalonia 使用所属窗口的 `OpenFilePickerAsync`、`SaveFilePickerAsync`、`OpenFolderPickerAsync`。应用侧在返回对应 Action 前复核会话、脚本代次、操作身份与取消状态。宿主表保存根对象、身份及权限；IPC 只传不可猜测的引用和允许公开的元数据。句柄不可序列化或从 JSON 恢复。运行时独立校验每个请求，只允许已授权、用户发起的 v4 Action；初始化、UDF、Events、控制台和模块顶层均不能弹窗或复用句柄。异常、日志和协议不得泄露实际路径或 OS 句柄。[桌面脚本选择器](../../QuickExcel.Desktop.Avalonia/Views/MainWindow.ScriptFiles.cs) · [Avalonia 选择器](https://docs.avaloniaui.net/docs/services/storage/storage-provider)
-2. **目录边界。** 宿主以用户选中的目录对象为根，按直接子项名逐级定位并验证身份。拒绝分隔符、点段、设备名和备用数据流等特殊形式。拒绝穿越符号链接、重解析点、挂载边界及特殊文件；枚举跳过这些项，显式请求返回 `UnsupportedApi`。删除同样逐项校验。句柄不能因同名替换或祖先移出授权树而落到别的对象。读写与发布保留身份绑定，避免“检查路径再按路径重开”；写入多硬链接对象若无法隔离目录项则拒绝。保护活动工作簿及其租约的写删，覆盖由别名或目录访问的情形。单独的字符串前缀校验不足以证明归属；平台或存储提供者不能满足相应保证时返回 `UnsupportedApi`。[Windows 目录句柄相对打开](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntcreatefile) · [Linux 路径解析](https://docs.kernel.org/filesystems/path-lookup.html)
+2. **目录边界。** 宿主以用户选中的目录对象为根，按直接子项名逐级定位并验证身份。拒绝子项名中的分隔符、点段、设备名和备用数据流等特殊形式。拒绝穿越符号链接、重解析点、挂载边界及特殊文件；枚举跳过这些项，显式请求返回 `UnsupportedApi`。删除同样逐项校验。句柄不能因同名替换或祖先移出授权树而落到别的对象。读写与发布保留身份绑定，避免“检查路径再按路径重开”；写入多硬链接对象若无法隔离目录项则拒绝。保护活动工作簿及其租约的写删，覆盖由别名或目录访问的情形。单独的字符串前缀校验不足以证明归属；平台或存储提供者不能满足相应保证时返回 `UnsupportedApi`。[Windows 目录句柄相对打开](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntcreatefile) · [Linux 路径解析](https://docs.kernel.org/filesystems/path-lookup.html)
 3. **调度与时限。** 扩展现有 fetch 专用 Promise 调度器以区分文件与网络请求，共享有序的 ModelCall 管道。worker 在宿主选择和异步 I/O 期间让出 JSC；每次 JS 执行或续接仍有 1 秒原生看门狗。Windows 仅在宿主实际显示、等待用户操作的选择界面期间冻结 Action 的剩余时限，同步管理执行器与 runtime 的两个截止时间；回到宿主后恢复剩余时间，不重置整轮预算。文件 I/O 和网络照常计时。总是允许取消和撤权，迟到的选择结果只做释放。Linux 的 5 秒 OS 生命周期照常生效，超时结束原 Action，不重放脚本。[执行器](../../QuickExcel.Infrastructure/Scripting/ScriptWorkerActionExecutor.cs) · [轮次期限与 IPC](../../QuickExcel.Infrastructure/Scripting/ScriptWorkerRuntimeFactory.cs) · [JSC 调度器](../../QuickExcel.Scripting/JscSession.cs)
 4. **资源与错误。** 同步缓冲区每流 4 MiB、每 Action 合计 8 MiB，流式二进制每块至多 64 KiB，单行 1 MiB、整段文本 4 MiB（按编码字节）。宿主暂存草稿总量上限为 16 MiB，含保留旧内容的临时副本；流式读取可定位到大文件任意可表示的字节位置。枚举分页并限制同时打开的句柄、流和待处理选择器。块用 base64url；宿主与 worker 按实际编码后的请求和响应共同执行现有每帧及每轮累计 16 MiB、每轮 4096 次模型调用预算。与工作簿和 fetch 共享，分块不增加总量，fetch 仍单独最多 16 次。权限、旧句柄、冲突、解码、预算分别用稳定错误码 `PermissionDenied`、`InvalidReference`、`Conflict`、`InvalidEncoding`、`BudgetExceeded`；复用现有 `InvalidArgument`、`ItemNotFound`、`Locked` 等码。宿主对用户可见的错误只附操作和安全显示名。
 5. **生成与兼容。** 在 ApiGen 的手写宿主扩展源维护类型与新增错误码，重新生成产品声明并检验 Monaco、隔离 TypeScript 编译和 Native AOT worker 一致性。IPC 14 在 Action 请求中传递宿主授予的文件能力，经已有的 JSC 异步续接入口处理文件响应。IPC 13 的旧端在握手时被拒绝。句柄仅驻留内存，无需增加 XLSQ 部件或迁移 v3 源码。[声明源](../../tools/QuickExcel.ApiGen/src/quickexcel-extensions.d.ts) · [Worker 协议](../../QuickExcel.ScriptContracts/WorkerProtocol.cs)

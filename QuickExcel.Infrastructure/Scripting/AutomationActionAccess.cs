@@ -54,6 +54,7 @@ public sealed class AutomationActionAccess(AutomationFileScope? scope, string? i
     private readonly string _outputDirectory = inputPath is null ? Environment.CurrentDirectory : Path.GetDirectoryName(inputPath)!;
     internal bool HasInput => inputPath is not null;
     internal bool HasExplicitOutput => explicitOutput is not null;
+    public Action<bool, string>? ConsoleOutput { get; init; }
     public string? OutputPath => explicitOutput ?? _selectedPath;
     public WorkbookSnapshot? OutputSnapshot { get; private set; }
 

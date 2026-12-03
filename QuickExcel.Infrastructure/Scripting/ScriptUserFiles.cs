@@ -240,9 +240,10 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
             Leaf(path).StartsWith(".quickexcel-", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) ||
             stamp is { Directory: false, Links: > 1 }) throw UserFileError.Denied();
     }
+    private const int MaxEntries = 256;
     private JsonObject Grant(Entry entry)
     {
-        if (_entries.Count >= 256) throw UserFileError.Limit();
+        if (_entries.Count >= MaxEntries) throw UserFileError.Limit();
         var id = Id();
         _entries.Add(id, entry);
         return new() { ["id"] = id, ["name"] = Leaf(entry.Target.Path), ["type"] = entry.Directory ? "directory" : "file", ["access"] = entry.Access };
@@ -250,29 +251,46 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
     private static Target ChildTarget(Entry parent, string name) =>
         new(Path.Combine(parent.Target.Path, Name(name)), [..parent.Target.Parents, parent.Stamp!.Id]);
 
-    private JsonObject Child(Entry parent, string name, JsonElement options, bool directory, bool exclusive = false)
+    private JsonObject Child(Entry parent, string path, JsonElement options, bool directory, bool exclusive = false)
     {
-        var target = ChildTarget(parent, name);
+        // Validate the entire path before mkdir can publish any of its prefixes.
+        if (path is null) throw UserFileError.Invalid();
+        var parts = path.Split('/', MaxPathDepth + 1);
+        if (parts.Length + parent.Target.Parents.Length > MaxPathDepth || _entries.Count >= MaxEntries)
+            throw UserFileError.Limit();
+        foreach (var part in parts) Name(part);
         if (directory) Keys(options, "create"); else Keys(options, "fileMode", "fileAccess");
+        var createDirectories = directory && Flag(options, "create");
         var access = String(options, "fileAccess") ?? parent.Access;
         var mode = exclusive ? "create" : String(options, "fileMode") ?? "open";
         if (exclusive && !parent.CanWrite) throw UserFileError.Denied();
         ValidateAccess(access, mode);
         if (access.Any(c => !parent.Access.Contains(c))) throw UserFileError.Denied();
-        using var chain = new Chain(target.Path, target.Parents);
-        var stamp = chain.Observe();
-        if (exclusive && stamp is not null) throw UserFileError.Conflict();
-        if (stamp is null && directory && Flag(options, "create"))
+        for (int i = 0; i < parts.Length; i++)
         {
-            if (!parent.CanWrite) throw UserFileError.Denied();
-            automation?.RequireWritable(target, stamp);
             cancellation.ThrowIfCancellationRequested();
-            MakeDirectory(chain.PhysicalPath);
-            automation?.RecordFilePublication();
-            stamp = chain.Observe();
+            bool last = i == parts.Length - 1;
+            if (!last) Visit();
+            var target = ChildTarget(parent, parts[i]);
+            using var chain = new Chain(target.Path, target.Parents);
+            var stamp = chain.Observe();
+            if (last && exclusive && stamp is not null) throw UserFileError.Conflict();
+            if (stamp is null && createDirectories)
+            {
+                if (!parent.CanWrite) throw UserFileError.Denied();
+                automation?.RequireWritable(target, stamp);
+                cancellation.ThrowIfCancellationRequested();
+                MakeDirectory(chain.PhysicalPath);
+                automation?.RecordFilePublication();
+                stamp = chain.Observe();
+            }
+            // Carry each directory identity forward without granting intermediate handles.
+            var childMode = last ? mode : "open";
+            var childAccess = last ? access : parent.Access;
+            CheckType(stamp, !last || directory, childMode, childAccess);
+            parent = new(target, stamp, !last || directory, childAccess, childMode, parent.Delete);
         }
-        CheckType(stamp, directory, mode, access);
-        return Grant(new(target, stamp, directory, access, mode, parent.Delete));
+        return Grant(parent);
     }
 
     private static JsonObject Info(string path, Stamp? stamp, bool directory) => new()

@@ -30,6 +30,7 @@ internal static class AutomationCommand
 
     internal static int Run(string[] args)
     {
+        Console.OutputEncoding = new UTF8Encoding(false);
         if (args is ["--version"]) { Console.WriteLine(typeof(Program).Assembly.GetName().Version!.ToString(3)); return 0; }
         if (args is ["--help"] or ["-h"]) { Console.WriteLine(Help); return 0; }
         using var cancellation = new CancellationTokenSource();
@@ -44,7 +45,7 @@ internal static class AutomationCommand
             using var report = job.Report is null ? null : new StreamWriter(
                 new FileStream(job.Report, FileMode.CreateNew, FileAccess.Write, FileShare.Read), new UTF8Encoding(false)) { AutoFlush = true };
             if (job.Report is not null) job.Scope?.ProtectExisting(job.Report);
-            var access = new AutomationActionAccess(job.Scope, job.Input, job.Output);
+            var access = new AutomationActionAccess(job.Scope, job.Input, job.Output) { ConsoleOutput = PrintScriptLine };
             string status = "ok", stage = "OpenFailed";
             string? error = null;
             string? publishedPath = null;
@@ -98,6 +99,22 @@ internal static class AutomationCommand
         finally { Console.CancelKeyPress -= Cancel; }
     }
 
+    private static void PrintScriptLine(bool stderr, string text)
+    {
+        var writer = stderr ? Console.Error : Console.Out;
+        var line = new StringBuilder();
+        var bytes = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            bytes += rune.Utf8SequenceLength;
+            if (bytes > QuickExcel.ScriptContracts.WorkerProtocol.MaxLogBytes) break;
+            // Do not forward terminal escape sequences from workbook data.
+            if (!Rune.IsControl(rune) || rune.Value is '\n' or '\t') line.Append(rune);
+        }
+        writer.WriteLine(line.ToString());
+        writer.Flush();
+    }
+
     private static DesktopPreferences ReadSettings()
     {
         var legacy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "QuickExcel");
@@ -131,15 +148,8 @@ internal static class AutomationCommand
             new(storage, new WorkbookCalculator(new ScriptWorkerRuntimeFactory()), new ScriptWorkerActionExecutor(automation: access)));
         document.Session.Network.Configure(network);
         document.Session.Network.Authorize = (requested, _) => requested.SequenceEqual(job.Hosts);
-        try
-        {
-            document.EnableScriptsAndCalculate(token);
-            document.RunAction("external", token);
-        }
-        finally
-        {
-            foreach (var line in document.Session.ConsoleEntries) Console.Error.WriteLine(line.Text);
-        }
+        document.EnableScriptsAndCalculate(token);
+        document.RunAction("external", token);
         stage = "SaveFailed";
         if (access.OutputPath is not { } output) return null;
         if (File.Exists(output) || Directory.Exists(output)) throw new WorkbookFileConflictException();

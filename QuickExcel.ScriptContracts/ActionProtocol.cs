@@ -21,6 +21,8 @@ public sealed record RunAction(Guid OperationId, string Name, ActionSnapshot Sna
     public bool OmitWorkbook { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool SelectOutput { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool StreamConsole { get; init; }
     public int MaxNetworkBodyBytes { get; init; } = ActionProtocol.DefaultNetworkBodyBytes;
 }
 public sealed record ActionWrite(string SheetId, int Row, int Column, WireValue? Value, string? Formula);

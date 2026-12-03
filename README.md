@@ -1,4 +1,4 @@
-# QuickExcel 12.1.0
+# QuickExcel 13.0.0
 
 QuickExcel 是基于 .NET 10、Avalonia 和 Skia 的桌面电子表格应用，提供自有的类型化 XLSX/XLSQ 存储、增量公式计算，以及在独立沙箱中运行的 JavaScript / TypeScript 脚本。默认交付平台为 Windows x64；Linux x64 与 macOS arm64 的支持范围单独验证。
 
@@ -21,6 +21,14 @@ Windows x64 MSI 中勾选“命令行工具”即可运行 `quickxl-cli.exe run 
 | **4.0.0** | Windows 脚本 worker 改为 Native AOT，桌面使用部分裁剪的自包含运行时，消除桌面根目录重复的 JSC/ICU/TypeScript 载荷。 |
 
 5.1.0 已通过相关 Core/存储测试、7 项发布 AOT worker 测试、220 项界面检查及 36 项生产自检；验证范围和证据见[专题记录](QuickExcel.Desktop/docs/87-delete-cells-and-name-manager.md#定向验证)。
+
+## VS Code 脚本扩展
+
+13.0.0 的 Windows MSI 在交互安装“命令行工具”成功后检测 VS Code 稳定版，询问是否为当前用户安装或更新 QuickExcel Scripts，默认选“否”。静默安装、修复、卸载和未选择 CLI 时不弹窗。扩展由 VS Code 管理，卸载 QuickExcel 不会删除用户的扩展。也可在 VS Code 中从安装目录的 `bin/quickexcel-scripts.vsix` 手动安装。
+
+在命令面板选择“QuickExcel 新建脚本”即可获得补全和类型提示。右键可运行当前脚本或选择本次运行的参数，日志在任务终端实时显示。[扩展使用说明](QuickExcel.VSCode/README.md)
+
+Windows 发布环境需要 PowerShell 7、Node.js 和 `@vscode/vsce` 3.6.2。发布脚本在生成脚本库后调用 `scripts/build-vscode.ps1`，将本地语言服务插件、同版声明及第三方许可一起打包。开发者可用 `scripts/test-vscode.ps1 -Vsix <VSIX路径> -Cli <CLI路径>` 在单独的 VS Code 配置和扩展目录中验证。
 
 ## 快速开始
 

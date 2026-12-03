@@ -99,7 +99,7 @@ export async function main(workbook, host) {
 }
 ```
 
-`mkdir` 可复用已有子目录。`createFile` 只接受新文件名，已有同名目标时报冲突。`saveAs(file)` 根据句柄名称的 `.xlsx` 或 `.xlsq` 扩展名推断格式。**句柄形式的保存成功返回时，文件已发布。** 后续操作失败或取消都不会撤销已保存的文件或目录。该示例无主输出，报告通过 `fileEffects` 记录外部文件写入。[文件 API 与保存时机](88-script-user-selected-files.md)
+`mkdir("结果/汇总")` 会逐级创建缺失的目录，并复用已有目录。`getDirectory`、`getFile` 和 `createFile` 也接受以 `/` 分隔的相对路径。文件的父目录须已存在，`createFile` 遇到同名目标时报冲突。`saveAs(file)` 根据句柄名称的 `.xlsx` 或 `.xlsq` 扩展名推断格式。**句柄形式的保存成功返回时，文件已发布。** 后续操作失败或取消都不会撤销已保存的文件或目录。该示例无主输出，报告通过 `fileEffects` 记录外部文件写入。[文件 API 与保存时机](88-script-user-selected-files.md)
 
 ## 从旧版命令迁移
 
@@ -145,7 +145,9 @@ CLI 在启动任务时读取一次脚本，创建独立的工作簿会话与临�
 
 ## 报告与退出码
 
-stdout 输出一行汇总，stderr 输出脚本日志和诊断。`--report` 文件须尚不存在。每次执行写入一条 JSONL 记录。任务配置错误可能发生在生成记录之前。以下示例来自三次独立执行，省略了绝对路径前缀。
+13.0.0 起，外部脚本入口执行期间，`console.log/info/debug` 逐条写入 stdout，`console.warn/error` 和 CLI 诊断写入 stderr。成功加载模块后输出顶层日志。每轮最多 100 条，每条最多 4000 个 UTF-8 字节。入口日志经过现有的隔离 Worker 通道，计入模型调用和字节预算。宿主过滤终端控制字符，保留换行和制表符。已经打印的内容在脚本失败时仍可见。
+
+stdout 最后一行仍为执行汇总。需要机器可读结果时请使用 `--report`。`--report` 文件须尚不存在。每次执行写入一条 JSONL 记录。任务配置错误可能发生在生成记录之前。以下示例来自三次独立执行，省略了绝对路径前缀。
 
 ```jsonl
 {"input":null,"output":"清单.xlsx","status":"ok","workbookPublished":true,"fileEffects":"none","httpEffects":"none"}

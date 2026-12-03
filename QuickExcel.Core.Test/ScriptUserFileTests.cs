@@ -626,6 +626,89 @@ public class ScriptUserFileTests : IDisposable
     }
 
     [Fact]
+    public void NestedDirectoryPathsCreateAndOpenWorkbooks()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Directory.CreateDirectory(Path.Combine(_dir, "test"));
+        using var doc = Open("""
+            export async function main(w, h) {
+              const dir = await h.fs.getUserSelectedDirectory({fileAccess:'rw'});
+              const d = await dir.mkdir('test/sub/sub');
+              if (d.name !== 'sub' || (await dir.mkdir('test/sub/sub')).name !== 'sub') throw Error('mkdir');
+              const book = h.createWorkbook();
+              book.createWorksheet('Data').getCell('A1').setValue(42);
+              await book.saveAs(await d.createFile('input.xlsx'));
+              const fi = await dir.getFile('test/sub/sub/input.xlsx', {fileAccess:'r'});
+              const fo = await dir.createFile('test/sub/sub/output.xlsx');
+              if (fi.name !== 'input.xlsx' || fo.name !== 'output.xlsx' || (await fo.stat()).exists) throw Error('file');
+              const input = await fi.openWorkbook(true);
+              await input.saveAs(fo);
+              const nested = await dir.getDirectory('test/sub/sub');
+              const output = await (await nested.getFile('output.xlsx')).openWorkbook(true);
+              w.getActiveCell().setValue(output.workbook.getWorksheet('Data').getRange('A1').getValue());
+              await output.close();
+              await input.close();
+              await dir.getDirectory('other/child', {create:true});
+            }
+            """, Select(_dir));
+        doc.RunAction("action");
+        Assert.Equal("42", doc.GetCellValue(0, 0, 0));
+        Assert.True(File.Exists(Path.Combine(_dir, "test", "sub", "sub", "output.xlsx")));
+        Assert.True(Directory.Exists(Path.Combine(_dir, "other", "child")));
+    }
+
+    [Fact]
+    public void NestedPathsValidateBeforeCreationAndPreserveDirectoryPermissions()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Directory.CreateDirectory(Path.Combine(_dir, "existing"));
+        File.WriteAllText(Path.Combine(_dir, "existing", "file"), "original");
+        using var doc = Open("""
+            async function expect(code, operation) {
+              try { await operation; } catch(e) { if (e.code === code) return; throw e; }
+              throw Error('expected ' + code);
+            }
+            export async function main(w, h) {
+              const dir = await h.fs.getUserSelectedDirectory({fileAccess:'rw',allowDelete:true});
+              for (const path of ['', '/root', 'C:/root', 'bad/../x', 'bad/./x', 'bad//x',
+                                  'bad/', 'bad/x\\y', 'bad/NUL.txt', 'bad/x:y'])
+                await expect('InvalidArgument', dir.mkdir(path));
+              await expect('ItemNotFound', dir.getDirectory('missing/sub'));
+              await expect('ItemNotFound', dir.getFile('missing/file', {fileMode:'create'}));
+              await expect('ItemNotFound', dir.createFile('missing/file'));
+              await expect('Conflict', dir.createFile('existing/file'));
+              await expect('Conflict', dir.mkdir('existing/file/sub'));
+              await expect('InvalidArgument', dir.removeEntry('existing/file'));
+              const ro = await h.fs.getUserSelectedDirectory();
+              await ro.getFile('existing/file');
+              await expect('PermissionDenied', ro.getFile('existing/file', {fileAccess:'rw'}));
+              await expect('PermissionDenied', ro.mkdir('existing/sub'));
+              await expect('PermissionDenied', ro.createFile('existing/new'));
+            }
+            """, Select(_dir));
+        doc.RunAction("action");
+        Assert.Single(Directory.GetDirectories(_dir));
+        Assert.Single(Directory.GetFileSystemEntries(Path.Combine(_dir, "existing")));
+        Assert.Equal("original", File.ReadAllText(Path.Combine(_dir, "existing", "file")));
+    }
+
+    [Fact]
+    public void ExcessiveDirectoryDepthFailsBeforeCreatingAnyPrefix()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var doc = Open("""
+            export async function main(w, h) {
+              const dir = await h.fs.getUserSelectedDirectory({fileAccess:'rw'});
+              try { await dir.mkdir('a/'.repeat(127) + 'b'); }
+              catch (e) { throw Error('depth: ' + e.code); }
+            }
+            """, Select(_dir));
+        var error = Assert.Throws<ScriptRuntimeFailureException>(() => doc.RunAction("action"));
+        Assert.Contains("depth: BudgetExceeded", error.Message);
+        Assert.Empty(Directory.GetFileSystemEntries(_dir));
+    }
+
+    [Fact]
     public void DirectoryDeleteRequiresPermissionAndAChildName()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -711,6 +794,7 @@ public class ScriptUserFileTests : IDisposable
                   const root = await h.fs.getUserSelectedDirectory({fileAccess:'rw',allowDelete:true});
                   for await(const item of root.entries()) if(item.name==='linked') throw Error('listed junction');
                   try { await root.getDirectory('linked'); throw Error('opened junction'); } catch(e) { if(e.code!=='UnsupportedApi') throw e; }
+                  try { await root.mkdir('linked/sub'); throw Error('crossed junction'); } catch(e) { if(e.code!=='UnsupportedApi') throw e; }
                   try { await root.removeEntry('linked',{recursive:true}); throw Error('deleted junction'); } catch(e) { if(e.code!=='UnsupportedApi') throw e; }
                   const alias = await root.getFile('alias');
                   try { await alias.open(); throw Error('writable hard link'); } catch(e) { if(e.code!=='PermissionDenied') throw e; }

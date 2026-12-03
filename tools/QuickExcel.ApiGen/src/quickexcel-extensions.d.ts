@@ -178,12 +178,14 @@ declare namespace QuickExcel {
     readonly type: 'directory';
     /** Enumerate direct children. Use a child directory handle to traverse further. */
     entries(): AsyncIterable<FsEntryInfo>;
-    getFile(name: string, options?: { fileMode?: FileMode; fileAccess?: FileAccess }): Promise<FileHandle>;
-    getDirectory(name: string, options?: { create?: boolean }): Promise<DirectoryHandle>;
-    /** Get or create a direct child directory. */
-    mkdir(name: string): Promise<DirectoryHandle>;
-    /** Get a writable handle for a new file. Fails if the name already exists. */
-    createFile(name: string): Promise<FileHandle>;
+    /** Resolve a slash-separated relative file path. Parent directories must exist. */
+    getFile(path: string, options?: { fileMode?: FileMode; fileAccess?: FileAccess }): Promise<FileHandle>;
+    /** Resolve a slash-separated relative directory path. Set create to create missing directories. */
+    getDirectory(path: string, options?: { create?: boolean }): Promise<DirectoryHandle>;
+    /** Create missing directories along a slash-separated relative path and return the last directory. */
+    mkdir(path: string): Promise<DirectoryHandle>;
+    /** Get a writable handle for a new relative file path. Parents must exist and the file must be absent. */
+    createFile(path: string): Promise<FileHandle>;
     /** Requires allowDelete. Removing a nonempty directory also requires recursive: true. */
     removeEntry(name: string, options?: { recursive?: boolean }): Promise<void>;
   }

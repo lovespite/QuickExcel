@@ -68,6 +68,8 @@ internal static class SelectedFileSystem
         var code => new IOException("Local file operation failed.", new Win32Exception(code))
     };
 
+    internal const int MaxPathDepth = 128;
+
     internal static string Name(string name)
     {
         if (name.Length is 0 or > 255 || name is "." or ".." || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
@@ -123,7 +125,7 @@ internal static class SelectedFileSystem
             if (root.Length != 3 || !char.IsAsciiLetter(root[0]) || root[1] != ':' ||
                 new DriveInfo(root).DriveType is not (DriveType.Fixed or DriveType.Removable)) throw UserFileError.Unsupported();
             var parts = path[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length > 128) throw UserFileError.Limit();
+            if (parts.Length > MaxPathDepth) throw UserFileError.Limit();
             var identities = new List<Identity>();
             // Drive letters can be reassigned while an operation is running. Use
             // the volume GUID throughout this chain, including the final syscall.

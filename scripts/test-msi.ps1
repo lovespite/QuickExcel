@@ -54,6 +54,7 @@ Assert ((Get-FileHash -LiteralPath $msi).Hash -eq $metadata.msiSha256) 'MSI hash
 Assert ((Get-FileHash -LiteralPath $manifestPath).Hash -eq $metadata.manifestSha256) 'Source package manifest mismatch.'
 $release = Get-Content -Raw $manifestPath | ConvertFrom-Json
 Assert ($version -eq $release.version) 'CLI version mismatch.'
+Assert (Test-Path "$imageRoot/bin/quickexcel-scripts.vsix") 'Missing VS Code extension.'
 foreach ($file in $release.files) {
     Assert ((Get-FileHash -LiteralPath (Join-Path $imageRoot $file.path)).Hash -eq $file.sha256) "Extracted payload mismatch: $($file.path)"
 }
@@ -169,6 +170,7 @@ try {
     Assert ((Get-Content -Raw "$folder/desktop.txt").Trim() -eq $version -and (Test-Path "$bin/quickxl-cli.exe")) 'Upgrade lost path or CLI choice.'
     Assert (-not (ReadReg "$state\Capabilities\FileAssociations" '.xlsq')) 'Upgrade re-enabled association.'
     Assert ((& "$bin/quickxl-cli.exe" --version) -eq $version) 'Installed CLI version mismatch.'
+    Assert (Test-Path "$bin/quickexcel-scripts.vsix") 'CLI upgrade omitted VSIX.'
     $terminal = [Diagnostics.ProcessStartInfo]::new($env:ComSpec)
     $terminal.Arguments = '/d /c quickxl-cli --version'
     $terminal.WorkingDirectory = $work
@@ -193,6 +195,8 @@ try {
         Write-Host "PASS: scheduled XLSX publication using $logon logon."
     }
     Install 'downgrade' @('/i',"$work/old.msi") 1603
+    Install 'remove-upgraded-cli' @('/i',"$work/new.msi",'REMOVE=Cli')
+    Assert (-not (Test-Path "$bin/quickexcel-scripts.vsix")) 'Removing CLI retained its VSIX payload.'
     Install 'remove' @('/x',$productCodes.new)
     Assert ((ReadReg 'Environment' $pathVariable) -eq $existing) 'Uninstall removed user-owned Path.'
     Install 'without-association' @('/i',"$work/new.msi",'ADDLOCAL=Cli')

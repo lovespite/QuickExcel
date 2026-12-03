@@ -69,12 +69,16 @@
       <ComponentGroupRef Id="DesktopFiles" /><ComponentRef Id="InstallRegistration" /><ComponentRef Id="Capabilities" />
     </Feature>
     <Feature Id="Xlsq" Title="将 QuickExcel 注册为 XLSQ 打开程序" Level="1"><ComponentRef Id="XlsqType" /><ComponentRef Id="XlsqAdvertisement" /></Feature>
-    <Feature Id="Cli" Title="命令行工具" Description="安装 bin\quickxl-cli.exe，并加入当前用户的 Path。" Level="2">
+    <Feature Id="Cli" Title="命令行工具" Description="安装 CLI 并加入用户 Path。检测到 VS Code 后可选装 QuickExcel 扩展。" Level="2">
       <ComponentGroupRef Id="CliFiles" /><ComponentRef Id="CliPath" />
     </Feature>
     <Binary Id="InstallerChecks" SourceFile="$(Checks)" />
     <CustomAction Id="CheckUserPath" BinaryRef="InstallerChecks" DllEntry="CheckUserPath" Execute="immediate" Return="check" />
     <CustomAction Id="CheckRunning" BinaryRef="InstallerChecks" DllEntry="CheckRunning" Execute="immediate" Return="check" />
+    <CustomAction Id="OfferVSCode" BinaryRef="InstallerChecks" DllEntry="OfferVSCode" Execute="immediate" Return="ignore" />
+    <InstallUISequence>
+      <Custom Action="OfferVSCode" After="ExecuteAction" Condition="UILevel = 5 AND &amp;Cli = 3 AND !Cli &lt;&gt; 3 AND NOT REINSTALL" />
+    </InstallUISequence>
     <CustomAction Id="RequireDesktop" Error="QuickExcel desktop and the shared runtime are required. To uninstall QuickExcel, remove the entire product." />
     <InstallExecuteSequence>
       <Custom Action="CheckUserPath" Before="CostFinalize" />

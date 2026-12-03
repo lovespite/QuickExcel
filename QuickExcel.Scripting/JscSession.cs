@@ -71,6 +71,7 @@ public sealed partial class JscSession : IDisposable
                 return value;
             };
             const logs = [];
+            let streamConsole = false;
             function display(value, depth = 0, seen = new Set()) {
                 if (typeof value === 'string') return value.slice(0, 4000);
                 if (typeof value === 'bigint') return String(value) + 'n';
@@ -92,7 +93,12 @@ public sealed partial class JscSession : IDisposable
             const console = freeze({ log: (...v) => log('', v), info: (...v) => log('[info] ', v),
                 warn: (...v) => log('[warn] ', v), error: (...v) => log('[error] ', v), debug: (...v) => log('[debug] ', v) });
             function log(prefix, values) {
-                if (logs.length < 100) logs.push((prefix + values.slice(0, 30).map(value => display(value)).join(' ')).slice(0, 4000));
+                if (logs.length >= 100) return;
+                const text = (prefix + values.slice(0, 30).map(value => display(value)).join(' ')).slice(0, 4000).toWellFormed();
+                if (logs.length >= 100) return;
+                const stderr = prefix === '[warn] ' || prefix === '[error] ';
+                logs.push(text);
+                if (streamConsole) model('console.write', stderr, text);
             }
             /*EVENT_API*/
             /*WORKBOOK_MODEL*/

@@ -115,6 +115,12 @@ jobs:
       - name: Prepare Windows browser runtime
         if: runner.os == 'Windows'
         run: ./scripts/prepare-github-windows.ps1
+      - name: Prepare VSIX packaging tool
+        if: runner.os == 'Windows'
+        run: |
+          npm install --prefix artifacts/tools/vsce --ignore-scripts --no-audit --no-fund '@vscode/vsce@3.6.2'
+          if ($LASTEXITCODE -ne 0) { throw 'VSIX packaging tool installation failed.' }
+          (Resolve-Path artifacts/tools/vsce/node_modules/.bin).Path >> $env:GITHUB_PATH
       - name: Build, verify and archive ${{ matrix.rid }}
         env:
           BUILD_SCRIPT: ${{ matrix.script }}
