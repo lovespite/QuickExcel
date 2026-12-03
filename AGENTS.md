@@ -39,7 +39,7 @@ Important! DO NOT run the full regression test suite for every feature change or
 
 Updating the local launch package is part of completing every feature change or bug fix. After the relevant targeted checks pass, automatically run `scripts/build-quickexcel.ps1 -SkipTests -RunSmoke` to publish and activate the latest self-contained Windows package before reporting completion. This is a standing user requirement; do not wait for another request or ask for confirmation. `-SkipTests` avoids repeating unrelated regression tests; the fresh package must still pass its production self-check. Verify that `artifacts/avalonia/active-windows.json` points to the new verified package used by `Start-QuickExcel.cmd`. A successful source build alone does not complete delivery. If publishing or self-check fails, preserve the previous active package and report the failure rather than claiming the local package was updated.
 
-> After completing the relevant build, test, and verification, remove the temporary folders under the artifacts directory.
+> After completing the relevant build, test, and verification/validation, remove the temporary folders under the artifacts directory.
 
 ## Structure
 
