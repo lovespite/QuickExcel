@@ -326,7 +326,8 @@ async function handle(message: Message) {
       readOnly = p.readOnly === true;
       workbookDeclarations = p.apiVersion === 4 ? declarations :
         declarations.replace('interface Host extends V4HostExtensions {', 'interface Host extends LegacyRegistration {')
-          .replace('interface Workbook extends ActiveWorkbookSaveAs {', 'interface Workbook {');
+          .replace('interface Workbook extends ActiveWorkbookSaveAs {', 'interface Workbook {')
+          .replace('declare const Workbook: { new(): QuickExcel.MemoryWorkbook };', '');
       for (const defaults of [typescript.javascriptDefaults, typescript.typescriptDefaults])
         extraLibs.push(defaults.addExtraLib(workbookDeclarations, declarationUri.toString()));
       const paths: Record<string, string[]> = Object.assign(Object.create(null), Object.fromEntries(Object.entries(builtinDeclarations.paths).map(([id,name])=>[id,['file://'+name]])));

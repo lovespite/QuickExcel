@@ -127,6 +127,23 @@ public sealed class TypeScriptCompilerTests
     public async Task UserFileSystemDeclarationsCheckV4PickerOptionsAndStreamOverloads()
     {
         const string source = """
+            const select: QuickExcel.CliMain = (input, host) => input ?? host.createWorkbook();
+            const cli: QuickExcel.CliMain = async (input, host) => {
+              // @ts-expect-error A CLI input can be null.
+              input.getActiveWorksheet();
+              const directory = await (await host.fs.getScopeDirectory()).mkdir("result");
+              const file = await directory.createFile("demo.xlsx");
+              const book: QuickExcel.MemoryWorkbook = new Workbook();
+              book.createWorksheet("sheet1").getCell("A1").setValue("123");
+              book.createWorksheet().getCell(0, 0).setValue(456);
+              await book.saveAs(file);
+              await book.saveAs("report.xlsx");
+              // @ts-expect-error A workbook created in memory has no virtual files.
+              host.createWorkbook().files;
+              return book;
+            };
+            // @ts-expect-error A filename is not a workbook selection.
+            const invalid: QuickExcel.CliMain = () => "report.xlsx";
             export async function main(workbook: QuickExcel.Workbook, host: QuickExcel.Host) {
               const [file] = await host.fs.getUserSelectedFiles({
                 mode: 'open', fileMode: 'open', fileAccess: 'r', multiSelect: true
@@ -156,9 +173,11 @@ public sealed class TypeScriptCompilerTests
               await file.openWorkbook("true");
               const copy: Promise<void> = workbook.saveAs(file, "xlsx");
               await copy;
+              await workbook.saveAs(file);
               await workbook.saveAs("report.xlsx");
+              await selected.saveAs(file);
               await selected.saveAs(file, "xlsq");
-              // @ts-expect-error Only the active CLI workbook may choose the job output by filename.
+              // @ts-expect-error Selected workbooks require a file handle.
               await selected.saveAs("report.xlsx");
               // @ts-expect-error Only XLSX and XLSQ are available.
               await workbook.saveAs(file, "csv");
@@ -167,6 +186,7 @@ public sealed class TypeScriptCompilerTests
               const first = selected.workbook.getWorksheets()[0];
               const cells: (string | number | boolean)[][] = first.getRange('A1:B1').getValues();
               const target = selected.workbook.addWorksheet('Results');
+              target.getCell('A1').setValue(first.getCell(0, 0).getValue());
               target.getRange('A2:B2').setValues(cells);
               target.getRange('C2').setFormulas([['=B2+1']]);
               function formatHeading(sheet: QuickExcel.Selected.Worksheet) {
@@ -201,6 +221,10 @@ public sealed class TypeScriptCompilerTests
         const string source = """
             export async function main(workbook: QuickExcel.Workbook, host: QuickExcel.Host) {
               await host.fs.getUserSelectedDirectory();
+              // @ts-expect-error CLI workbook creation requires API v4.
+              host.createWorkbook();
+              // @ts-expect-error The workbook constructor requires API v4.
+              new Workbook();
               // @ts-expect-error API v3 has no user-selected workbook destination.
               await workbook.saveAs(null, "xlsx");
             }

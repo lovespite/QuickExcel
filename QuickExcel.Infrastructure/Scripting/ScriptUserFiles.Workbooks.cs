@@ -14,18 +14,56 @@ internal sealed partial class ScriptUserFiles
 {
     private readonly FileReadBudget _workbookReadBudget = new(cancellation);
     private readonly ScriptModelAdapter.CellBudget _workbookCellBudget = new();
+    private sealed record MemoryBook(WorkbookDocument Document, ScriptModelAdapter Model)
+    {
+        internal bool Failed;
+    }
+    private readonly Dictionary<string, MemoryBook> _memoryBooks = [];
+
+    private static WorkbookSnapshot BlankWorkbook(bool xlsq = false) =>
+        new(Guid.NewGuid(), 0, ExcelDateSystem.Windows1900,
+            [new WorksheetSnapshot(SheetId.New(), "Sheet1")], textCompatibilityVersion: 2,
+            scriptModules: xlsq ? ScriptModuleSet.Single("", ScriptModuleSet.CurrentApiVersion) : null);
+
+    private static WorkbookDocument PrivateDocument(WorkbookSnapshot snapshot) =>
+        new(snapshot, new(new TypedWorkbookStorage(), new WorkbookCalculator(new ScriptWorkerRuntimeFactory())));
+
+    private ScriptModelAdapter DraftModel(WorkbookDocument document)
+    {
+        var model = ScriptWorkbookModel.ForFileDraft(document, () =>
+        {
+            cancellation.ThrowIfCancellationRequested();
+            _ = request.Model!.View; // The owning Action must still be authorized.
+        });
+        return new(request, cancellation, model, _workbookCellBudget);
+    }
+
+    private string CreateMemoryWorkbook()
+    {
+        var id = Id();
+        var document = PrivateDocument(BlankWorkbook());
+        try { _memoryBooks.Add(id, new(document, DraftModel(document))); }
+        catch { document.Dispose(); throw; }
+        return id;
+    }
+
+    private WorkbookSnapshot MemorySnapshot(string id)
+    {
+        _ = request.Model!.View;
+        if (!_memoryBooks.TryGetValue(id, out var book)) throw new UserFileError("InvalidReference", "Workbook handle expired.");
+        if (book.Failed) throw new UserFileError("TransactionAborted", "Workbook draft was discarded.");
+        return book.Document.Snapshot;
+    }
 
     private WorkbookDocument LoadWorkbook(OpenFile file, bool keep)
     {
         var path = file.Entry.Target.Path;
         file.Data.Position = 0;
         var snapshot = keep ? TypedWorkbookStorage.ReadSelectedWorkbook(file.Data, path, _workbookReadBudget)
-            : new WorkbookSnapshot(Guid.NewGuid(), 0, ExcelDateSystem.Windows1900,
-                [new WorksheetSnapshot(SheetId.New(), "Sheet1")], textCompatibilityVersion: 2,
-                scriptModules: TypedWorkbookStorage.IsXlsq(path) ? ScriptModuleSet.Single("", ScriptModuleSet.CurrentApiVersion) : null);
+            : BlankWorkbook(TypedWorkbookStorage.IsXlsq(path));
         // Even a read grant needs private calculation commits. The broker gates every write
         // using the selected entry, and this private document never enables workbook scripts.
-        return new WorkbookDocument(snapshot, new(new TypedWorkbookStorage(), new WorkbookCalculator(new ScriptWorkerRuntimeFactory())));
+        return PrivateDocument(snapshot);
     }
 
     private MemoryStream EncodeWorkbook(WorkbookSnapshot snapshot, Entry target, string? copyType = null)
@@ -37,11 +75,18 @@ internal sealed partial class ScriptUserFiles
 
     private readonly Dictionary<string, Func<ImmutableArray<VirtualFileEdit>, WorkbookSnapshot>> _pendingCopies = [];
 
-    private string BeginSaveAs()
+    private string BeginSaveAs(JsonElement args)
     {
         if (_pendingCopies.Count >= 16) throw UserFileError.Limit();
         var id = Id();
-        _pendingCopies.Add(id, request.BeginSaveAs(cancellation));
+        if (args.GetArrayLength() == 1)
+        {
+            var snapshot = MemorySnapshot(args[0].GetString()!);
+            _pendingCopies.Add(id, edits => edits.IsEmpty ? snapshot : throw UserFileError.Invalid());
+        }
+        else if (args.GetArrayLength() == 0 && automation is not { HasInput: false })
+            _pendingCopies.Add(id, request.BeginSaveAs(cancellation));
+        else throw UserFileError.Invalid();
         return id;
     }
 
@@ -98,39 +143,53 @@ internal sealed partial class ScriptUserFiles
     {
         if (args.ValueKind != JsonValueKind.Array || args.GetArrayLength() != 2) throw UserFileError.Invalid();
         var id = args[0].GetString() ?? throw UserFileError.Invalid();
-        if (!_streams.TryGetValue(id, out var file) || file.WorkbookModel is null || file.Workbook is null)
-            throw new UserFileError("InvalidReference", "Workbook handle expired.");
-        if (file.Failed) throw new UserFileError("TransactionAborted", "Workbook draft was discarded.");
         var operation = args[1];
         if (operation.ValueKind != JsonValueKind.Object || operation.EnumerateObject().Count() != 2 ||
             !operation.TryGetProperty("method", out var name) || name.ValueKind != JsonValueKind.String ||
             !operation.TryGetProperty("args", out var arguments) || arguments.ValueKind != JsonValueKind.Array)
             throw UserFileError.Invalid();
         var method = name.GetString()!;
-        if (!ScriptCapabilities.Current.AllowsSelectedHost(method, arguments.GetArrayLength()))
+        _memoryBooks.TryGetValue(id, out var book);
+        _streams.TryGetValue(id, out var file);
+        var model = book?.Model ?? file?.WorkbookModel ?? throw new UserFileError("InvalidReference", "Workbook handle expired.");
+        if (book?.Failed == true || file?.Failed == true)
+            throw new UserFileError("TransactionAborted", "Workbook draft was discarded.");
+        // Memory books have the full object model, but no session storage or package files.
+        if (book is not null && !ScriptCapabilities.Current.AllowsHost(method, arguments.GetArrayLength()))
+            throw UserFileError.Unsupported();
+        if (file is not null && !ScriptCapabilities.Current.AllowsSelectedHost(method, arguments.GetArrayLength()))
             throw new UserFileError("UnsupportedApi", "This operation is unavailable on a selected workbook.");
         var write = ScriptModelAdapter.IsWrite(method);
+        void FailWrite()
+        {
+            if (!write) return;
+            if (book is not null) book.Failed = true;
+            if (file is not null) file.Failed = true;
+        }
         try
         {
-            var readsData = write ? method == "setApi:Range.copyFrom" : !IsWriteOnlyNavigation(method);
-            if (write && !file.Entry.CanWrite || readsData && !file.Entry.CanRead)
-                throw UserFileError.Denied();
-            if (method.StartsWith("getApi:", StringComparison.Ordinal) || method.StartsWith("setApi:", StringComparison.Ordinal))
-                Keys(arguments[0], "sheetId", "address", "side");
+            if (file is not null)
+            {
+                var readsData = write ? method == "setApi:Range.copyFrom" : !IsWriteOnlyNavigation(method);
+                if (write && !file.Entry.CanWrite || readsData && !file.Entry.CanRead)
+                    throw UserFileError.Denied();
+                if (method.StartsWith("getApi:", StringComparison.Ordinal) || method.StartsWith("setApi:", StringComparison.Ordinal))
+                    Keys(arguments[0], "sheetId", "address", "side");
+            }
             var operandIndex = method switch { "setApi:Range.copyFrom" => 0, "getApi:Range.getRangeEdge" => 1, _ => -1 };
             if (operandIndex >= 0 && arguments[1].GetArrayLength() > operandIndex &&
                 arguments[1][operandIndex] is { ValueKind: JsonValueKind.Object } operand &&
                 (!operand.TryGetProperty("selectedWorkbook", out var owner) || owner.ValueKind != JsonValueKind.String || owner.GetString() != id))
                 throw new UserFileError("InvalidReference", "Range belongs to another workbook.");
-            var revision = file.Workbook.Session.Revision;
-            var reply = file.WorkbookModel.Call(call with { Request = operation });
-            if (!reply.Ok && write) file.Failed = true;
-            file.Dirty |= file.Workbook.Session.Revision != revision;
+            var revision = file?.Workbook!.Session.Revision;
+            var reply = model.Call(call with { Request = operation });
+            if (!reply.Ok) FailWrite();
+            if (file is not null) file.Dirty |= file.Workbook!.Session.Revision != revision;
             return reply;
         }
         catch
         {
-            if (write) file.Failed = true;
+            FailWrite();
             throw;
         }
     }

@@ -158,7 +158,7 @@ internal sealed partial class ScriptModelAdapter(ScriptActionRequest request, Ca
 
     private void Spend(int cells, bool write) => _budget.Spend(cells, write);
 
-    // The active workbook has its own budget. All user-selected workbooks in an Action share one.
+    // The active workbook has its own budget. Selected and memory workbooks share one per Action.
     internal sealed class CellBudget
     {
         private long _readCells, _writeCells;

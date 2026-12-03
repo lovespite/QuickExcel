@@ -1,3 +1,13 @@
+# 12.1.0 · 命令行直接运行 TypeScript
+
+`quickxl-cli.exe run 脚本.ts` 和旧版 `--script 脚本.ts` 写法均可用。CLI 使用内置的隔离编译器对单个 TypeScript 文件做类型检查并生成 JavaScript，通过后再执行 Action。无需安装 Node.js，脚本的输入、输出和授权规则与 `.js` 相同。[TypeScript 用法](docs/89-headless-xlsx-automation-plan.md#运行-typescript) · [示例源码](../examples/cli/demo.ts)
+
+# 12.0.0 · 命令行以脚本为入口，支持新建多个工作簿
+
+`quickxl-cli.exe run demo.js` 无需输入或输出文件。省略 `--input` 时，`main(workbook, host)` 收到的 `workbook` 为 `null`。新写法中，`--safe-scope` 和 `--allow-host` 可直接授予目录和网络权限。保留旧版单文件命令及其显式授权规则。**已移除 `batch`、`--pattern` 和 `--out-dir`**，原有任务需改用 `run`。[命令、输出规则与迁移](docs/89-headless-xlsx-automation-plan.md)
+
+v4 Action 可用 `host.createWorkbook()` 或 `new Workbook()` 创建独立工作簿。脚本可返回一个工作簿供 CLI 写入 `--out`，也可用 `mkdir()` 和 `createFile()` 在授权目录中为每个工作簿创建文件，再调用 `await book.saveAs(file)` 按扩展名立即保存。[目录与保存接口](docs/88-script-user-selected-files.md)
+
 # 10.0.0 · 外部工作簿的工作表、区域与格式
 
 Windows v4 Action 可通过 `selected.workbook` 使用和当前工作簿相同的工作表、区域及格式操作。原先直接在 `selected` 上调用的工作表和区域方法已移除。打开、另存、关闭和放弃仍为异步操作。[迁移示例与空值语义](docs/88-script-user-selected-files.md#读写-xlsx-和-xlsq-工作簿)

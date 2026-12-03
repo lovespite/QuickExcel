@@ -8,7 +8,7 @@ public sealed partial class JscSession
         function fsError(code, message) { return new ScriptError(code, message); }
         function startUserFiles(enabled) {
             endUserFiles();
-            if (enabled) fileRound = { buffers: 0, streams: new Set(), files: new WeakMap() };
+            if (enabled) fileRound = { buffers: 0, streams: new Set(), files: new WeakMap(), created: 0, sole: null, namedOutput: false };
             fileSequence = 0;
         }
         function endUserFiles() {
@@ -75,7 +75,9 @@ public sealed partial class JscSession
             }
             return freeze({ ...base,
                 getFile: async (name, opts = {}) => makeEntry(round, await call('getFile', name, opts)),
+                createFile: async name => makeEntry(round, await call('createFile', name, {})),
                 getDirectory: async (name, opts = {}) => makeEntry(round, await call('getDirectory', name, opts)),
+                mkdir: async name => makeEntry(round, await call('getDirectory', name, { create: true })),
                 removeEntry: (name, opts = {}) => call('remove', name, opts.recursive ?? false),
                 async *entries() {
                     const cursor = await call('entries');
@@ -90,25 +92,75 @@ public sealed partial class JscSession
             });
         }
 
-        function saveWorkbookCopy(round, file, type, source, edits, ErrorType = ScriptError) {
+        function saveWorkbookCopy(round, file, type, source, edits, ErrorType = ScriptError, memoryId = null) {
             requireFileRound(round);
             const target = round.files.get(file);
             if (!target) throw new ErrorType('InvalidReference', 'Expected a file handle from the current Action.');
+            if (type === undefined) type = /\.(xlsx|xlsq)$/i.exec(file.name)?.[1].toLowerCase();
             if (type !== 'xlsx' && type !== 'xlsq') throw new ErrorType('InvalidArgument', 'Expected xlsx or xlsq.');
             // Pin host model inputs at invocation, before later synchronous JS edits can run.
-            if (source === null) source = model('fs.call', { fs: 'beginSaveAs', args: [] });
+            if (source === null) source = model('fs.call', { fs: 'beginSaveAs', args: memoryId === null ? [] : [memoryId] });
             return queueFileCall(round, ErrorType, 'saveAs', [target, type, source, edits]);
         }
         async function saveActiveWorkbookAs(file, type) {
             if (hostWriteFailed || fileFailed) throw fsError('TransactionAborted', 'The workbook transaction has a failed write.');
             const edits = runFiles ? runFiles.edits.filter(edit => edit.path.startsWith('//xlsq/')) : [];
+            await saveDraft(fileRound, file, type, edits, null);
+        }
+        async function saveDraft(round, file, type, edits, memoryId) {
+            requireFileRound(round);
             if (typeof file === 'string' && type === undefined) {
-                requireFileRound(fileRound);
-                const source = model('fs.call', { fs: 'beginSaveAs', args: [] });
-                await fileCall(fileRound, 'saveOutputAs', file, source, edits);
+                const source = model('fs.call', { fs: 'beginSaveAs', args: memoryId === null ? [] : [memoryId] });
+                await fileCall(round, 'saveOutputAs', file, source, edits);
+                round.namedOutput = true;
                 return;
             }
-            await saveWorkbookCopy(fileRound, file, type, null, edits);
+            await saveWorkbookCopy(round, file, type, null, edits, ScriptError, memoryId);
+        }
+
+        const memoryScopes = new WeakMap();
+        class MemoryWorkbook {
+            static [Symbol.hasInstance](value) { return memoryScopes.has(value); }
+            constructor() {
+                const round = fileRound;
+                requireFileRound(round);
+                const id = model('fs.call', { fs: 'createWorkbook', args: [] });
+                let failed = false, untouched = true, depth = 0;
+                function check() {
+                    requireFileRound(round);
+                    if (failed) throw fsError('TransactionAborted', 'Workbook draft was discarded.');
+                }
+                const scope = {
+                    id, memory: true, check,
+                    fail() { failed = true; },
+                    enter() { untouched = false; depth++; },
+                    leave() { depth--; },
+                    createWorksheet(name) {
+                        check();
+                        if (!untouched) return name === undefined ? book.addWorksheet() : book.addWorksheet(name);
+                        const first = book.getActiveWorksheet();
+                        if (name !== undefined) first.setName(name);
+                        return first;
+                    },
+                    async saveAs(file, type) {
+                        check();
+                        if (depth) throw fsError('Locked', 'Another workbook operation is pending.');
+                        await saveDraft(round, file, type, [], id);
+                    }
+                };
+                const book = createWorkbookModel(scope).makeWorkbook();
+                memoryScopes.set(book, scope);
+                round.sole = ++round.created === 1 ? book : null;
+                return book;
+            }
+        }
+        function selectWorkbookOutput(result, noInput) {
+            if (fileRound.namedOutput || result === workbook) return;
+            const selected = memoryScopes.get(result) ?? (noInput ? memoryScopes.get(fileRound.sole) : null);
+            if (selected) {
+                selected.check();
+                model('fs.call', { fs: 'selectOutput', args: [selected.id] });
+            }
         }
 
         function makeSelectedWorkbook(round, id) {

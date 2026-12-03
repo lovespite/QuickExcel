@@ -72,6 +72,17 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
     private JsonNode? Dispatch(string method, JsonElement a)
     {
         if (a.ValueKind != JsonValueKind.Array || a.GetArrayLength() > 5) throw UserFileError.Invalid();
+        if (method == "createWorkbook")
+        {
+            if (a.GetArrayLength() != 0) throw UserFileError.Invalid();
+            return CreateMemoryWorkbook();
+        }
+        if (method == "selectOutput")
+        {
+            if (automation is null || a.GetArrayLength() != 1) throw UserFileError.Invalid();
+            automation.SelectOutput(MemorySnapshot(a[0].GetString()!));
+            return null;
+        }
         if (method == "getScopeDirectory")
         {
             var scope = automation?.Scope ?? throw UserFileError.Denied();
@@ -85,7 +96,7 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
             if (request.UserFilePicker is null) throw UserFileError.Unsupported();
             return Select(a[0], method == "selectDirectory");
         }
-        if (method == "beginSaveAs") return BeginSaveAs();
+        if (method == "beginSaveAs") return BeginSaveAs(a);
         if (method == "saveOutputAs") { SaveOutputAs(a); return null; }
         var id = a[0].GetString()!;
         if (method == "next") return Next(id);
@@ -111,6 +122,7 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
                 }
                 return OpenStream(entry, chain, buffered: false, workbook: true, detached: detached);
             case "getFile" when entry.Directory: return Child(entry, a[1].GetString()!, a[2], false);
+            case "createFile" when entry.Directory: return Child(entry, a[1].GetString()!, a[2], false, exclusive: true);
             case "getDirectory" when entry.Directory: return Child(entry, a[1].GetString()!, a[2], true);
             case "entries" when entry.Directory:
                 if (!entry.CanRead) throw UserFileError.Denied();
@@ -238,16 +250,18 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
     private static Target ChildTarget(Entry parent, string name) =>
         new(Path.Combine(parent.Target.Path, Name(name)), [..parent.Target.Parents, parent.Stamp!.Id]);
 
-    private JsonObject Child(Entry parent, string name, JsonElement options, bool directory)
+    private JsonObject Child(Entry parent, string name, JsonElement options, bool directory, bool exclusive = false)
     {
         var target = ChildTarget(parent, name);
         if (directory) Keys(options, "create"); else Keys(options, "fileMode", "fileAccess");
         var access = String(options, "fileAccess") ?? parent.Access;
-        var mode = String(options, "fileMode") ?? "open";
+        var mode = exclusive ? "create" : String(options, "fileMode") ?? "open";
+        if (exclusive && !parent.CanWrite) throw UserFileError.Denied();
         ValidateAccess(access, mode);
         if (access.Any(c => !parent.Access.Contains(c))) throw UserFileError.Denied();
         using var chain = new Chain(target.Path, target.Parents);
         var stamp = chain.Observe();
+        if (exclusive && stamp is not null) throw UserFileError.Conflict();
         if (stamp is null && directory && Flag(options, "create"))
         {
             if (!parent.CanWrite) throw UserFileError.Denied();
@@ -391,12 +405,7 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
             {
                 opened.Workbook = LoadWorkbook(opened, keep);
                 if (detached) data.Dispose(); // All reads now use the parsed snapshot.
-                var model = ScriptWorkbookModel.ForFileDraft(opened.Workbook, () =>
-                {
-                    cancellation.ThrowIfCancellationRequested();
-                    _ = request.Model!.View; // The owning Action must still be authorized.
-                });
-                opened.WorkbookModel = new ScriptModelAdapter(request, cancellation, model, _workbookCellBudget);
+                opened.WorkbookModel = DraftModel(opened.Workbook);
             }
             _streams.Add(id, opened);
         }
@@ -465,6 +474,8 @@ internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<
     {
         foreach (var cursor in _cursors.Values) cursor.Dispose();
         foreach (var stream in _streams.Values) stream.Dispose();
+        foreach (var book in _memoryBooks.Values) book.Document.Dispose();
+        _memoryBooks.Clear();
         _cursors.Clear(); _streams.Clear(); _entries.Clear(); _pendingCopies.Clear();
     }
 }

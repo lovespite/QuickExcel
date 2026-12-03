@@ -12,7 +12,7 @@ public class ScriptUserFileTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("quickexcel-file-api-").FullName;
     public void Dispose() => Directory.Delete(_dir, true);
-    private WorkbookDocument Open(string action, ScriptFilePicker picker, string initialization = "export function main() {}")
+    private WorkbookDocument Open(string action, ScriptFilePicker? picker, string initialization = "export function main() {}")
     {
         var modules = new ScriptModuleSet(new Dictionary<string, ScriptModule> {
             ["main"] = new("scripts/main.js", initialization), ["action"] = new("scripts/action.js", action)
@@ -28,6 +28,50 @@ public class ScriptUserFileTests : IDisposable
         using var pause = begin();
         return Task.FromResult(new ScriptFileSelection(paths));
     };
+
+    [Fact]
+    public void MemoryWorkbooksWithoutAPickerAreIndependentAndExpireAfterEachAction()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var doc = Open("""
+            let previous, previousCell;
+            function invalid(call) {
+              try { call(); } catch (e) { if (e.code === 'InvalidReference') return; throw e; }
+              throw Error('expected InvalidReference');
+            }
+            export function main(w, h) {
+              const one = h.createWorkbook(), two = new Workbook();
+              const a = one.createWorksheet('Data').getCell('A1');
+              const b = two.createWorksheet('Data').getCell('A1');
+              a.setValue(10);
+              b.setValue(20);
+              invalid(() => a.getIntersection(b));
+              invalid(() => w.getActiveCell().getBoundingRect(a));
+              invalid(() => b.getBoundingRect(w.getActiveCell()));
+              if (a.getValue() !== 10 || b.getValue() !== 20) throw Error('shared memory workbooks');
+              if (previous) {
+                invalid(() => previous.getWorksheets());
+                invalid(() => previousCell.getAddress());
+                w.getActiveCell().setValue('expired');
+              } else {
+                previous = one;
+                previousCell = a;
+                w.getActiveCell().setValue('created');
+              }
+            }
+            """, null, """
+            export function main(w, h) {
+              for (const create of [() => h.createWorkbook(), () => new Workbook()]) {
+                try { create(); throw Error('created during initialization'); }
+                catch (e) { if (e.code !== 'InvalidReference') throw e; }
+              }
+            }
+            """);
+        doc.RunAction("action");
+        Assert.Equal("created", doc.GetCellValue(0, 0, 0));
+        doc.RunAction("action");
+        Assert.Equal("expired", doc.GetCellValue(0, 0, 0));
+    }
 
     [Theory]
     [InlineData(".xlsx")]

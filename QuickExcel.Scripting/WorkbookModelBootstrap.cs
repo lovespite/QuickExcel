@@ -170,6 +170,10 @@ public sealed partial class JscSession
             function makeHandle(type, data) {
                 const target = Object.create(prototypeFor(type));
                 if (!scope && type === 'Workbook' && automatic) Object.defineProperty(target, 'saveAs', { value: saveActiveWorkbookAs });
+                if (scope?.memory && type === 'Workbook') {
+                    Object.defineProperty(target, 'saveAs', { value: scope.saveAs });
+                    Object.defineProperty(target, 'createWorksheet', { value: scope.createWorksheet });
+                }
                 const proxy = new Proxy(target, {
                     get(value, key) {
                         if (scope) scope.check();
@@ -427,7 +431,7 @@ public sealed partial class JscSession
                 if (!definition || typeof definition.members !== 'object')
                     throw new ModelError('InvalidReference', '未知的工作簿对象类型：' + type);
                 const proto = Object.create(Object.prototype);
-                const members = scope ? capabilities.selectedModel[type] : ownKeys(definition.members);
+                const members = scope && !scope.memory ? capabilities.selectedModel[type] : ownKeys(definition.members);
                 if (!members) throw unsupported(type, '(type)');
                 for (const name of members) {
                     const spec = definition.members[name];

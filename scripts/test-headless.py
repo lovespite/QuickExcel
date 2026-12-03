@@ -1,7 +1,6 @@
 """Exercise the Windows console apphost, isolated Action worker, XLSX writer and JSONL contract."""
 import argparse
 import _winapi
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -32,9 +31,200 @@ def workbook(path):
         book.writestr("xl/worksheets/sheet1.xml", f'<worksheet xmlns="{sheet_ns}"><sheetData><row r="1"><c r="A1"><v>3</v></c></row></sheetData></worksheet>')
 
 
+def sheet_bytes(path):
+    with ZipFile(path) as result:
+        assert not any(p.startswith("scripts/") for p in result.namelist())
+        return result.read("xl/worksheets/sheet1.xml")
+
+
+def test_create_workbook(run, root, script, book):
+    cwd = root / "working directory"
+    cwd.mkdir()
+    args = ["run", script]
+    report = cwd / "no-output.jsonl"
+    script.write_text("export function main(w) { if (w !== null) throw Error('expected null'); }", encoding="utf-8")
+    run(0, *args, "--report", report, cwd=cwd)
+    row = json.loads(report.read_text("utf-8"))
+    assert row["status"] == "ok" and row["input"] is None and row["output"] is None and not row["workbookPublished"], row
+    failed = cwd / "failed.xlsx"
+    run(1, *args, "--out", failed, cwd=cwd)
+    run(2, "batch", book.parent, "--script", script, "--out-dir", cwd)
+    run(2, *args, "--pattern", "*.xlsx")
+    run(2, *args, "--out-dir", cwd)
+
+    target = cwd / "created.xlsx"
+    report = cwd / "created.jsonl"
+    script.write_text("""export function main(w, host) {
+        if (w !== null) throw Error('expected null');
+        const sheet = host.createWorkbook().getActiveWorksheet();
+        sheet.getRange('A1').setValue(160);
+        sheet.getRange('B1').setFormula('=A1*2');
+    }""", encoding="utf-8")
+    run(0, "run", "--out", target, "--script", script, "--report", report, cwd=cwd)
+    row = json.loads(report.read_text("utf-8"))
+    assert row["input"] is None and row["output"] == str(target) and row["workbookPublished"], row
+    sheet = sheet_bytes(target)
+    assert b">160<" in sheet and b">320<" in sheet
+    run(0, *args, cwd=cwd)
+
+    script.write_text("""export async function main(w, host) {
+        const dir = await host.fs.getScopeDirectory();
+        const input = await (await dir.getFile('01.xlsx', {fileAccess:'r'})).openWorkbook(true);
+        const created = await host.createWorkbook();
+        const cell = created.getActiveCell();
+        cell.setValue(input.workbook.getActiveWorksheet().getRange('A1').getValue() + 160);
+        await input.close();
+        await created.saveAs('新建.xlsx');
+        cell.setValue(164);
+    }""", encoding="utf-8")
+    named_args = [*args, "--safe-scope", book.parent]
+    run(0, *named_args, cwd=cwd)
+    named = cwd / "新建.xlsx"
+    assert b">163<" in sheet_bytes(named)
+    saved = named.read_bytes()
+    run(1, *named_args, cwd=cwd)
+    assert named.read_bytes() == saved
+
+    setup = """export async function main(w, host) {
+        const first = new Workbook(), second = host.createWorkbook();
+        const a = first.createWorksheet('sheet1').getCell('A1');
+        const b = second.createWorksheet('sheet1').getCell('A1');
+        a.setValue(165);
+        b.setValue(166);
+        if (w !== null) {
+            if (w.getActiveCell().getValue() !== 3) throw Error('changed input');
+            w.getActiveCell().setValue(167);
+        }
+        if (a.getValue() !== 165 || b.getValue() !== 166) throw Error('shared state');
+    """
+    script.write_text(setup + "}", encoding="utf-8")
+    run(1, *args, "--out", failed, cwd=cwd)
+    fallback = cwd / "fallback.xlsx"
+    run(0, *args, "--input", book, "--out", fallback, cwd=cwd)
+    assert b">167<" in sheet_bytes(fallback)
+    script.write_text(setup + "return first; }", encoding="utf-8")
+    selected = cwd / "returned.xlsx"
+    run(0, *args, "--input", book, "--out", selected, cwd=cwd)
+    assert b">165<" in sheet_bytes(selected)
+    script.write_text(setup + "return second; }", encoding="utf-8")
+    selected2 = cwd / "returned2.xlsx"
+    run(0, *args, "--out", selected2, cwd=cwd)
+    assert b">166<" in sheet_bytes(selected2)
+    for body in ['await b.saveAs("../escape.xlsx");', 'await b.saveAs("rollback.xlsx"); throw Error("fail");']:
+        script.write_text("export async function main(w,h) {const b=h.createWorkbook();" + body + "}", encoding="utf-8")
+        run(1, *args, cwd=cwd)
+    assert set(cwd.glob("*.xlsx")) == {named, target, fallback, selected, selected2}
+    assert not (root / "escape.xlsx").exists()
+
+
+def test_scoped_creation(run, root, script):
+    scope = root / "scope"
+    scope.mkdir()
+    args = ["run", script.name, "--safe-scope", "./scope"]
+    report = root / "scoped.jsonl"
+    script.write_text("""export async function main(w, host) {
+        if (w !== null) throw Error('expected null');
+        const dir = await host.fs.getScopeDirectory();
+        const dest = await dir.mkdir('result');
+        const file = await dest.createFile('demo.xlsx');
+        const wb = new Workbook();
+        wb.createWorksheet('sheet1').getCell('A1').setValue('123');
+        await wb.saveAs(file);
+    }""", encoding="utf-8")
+    run(0, *args, "--report", report, cwd=root)
+    row = json.loads(report.read_text("utf-8"))
+    assert row["fileEffects"] == "published" and not row["workbookPublished"] and row["output"] is None, row
+    target = scope / "result" / "demo.xlsx"
+    with ZipFile(target) as result:
+        assert b'name="sheet1"' in result.read("xl/workbook.xml")
+        strings = result.read("xl/sharedStrings.xml") if "xl/sharedStrings.xml" in result.namelist() else b""
+        assert b">123<" in sheet_bytes(target) + strings
+    saved = target.read_bytes()
+    for name in ["demo.xlsx", "../escape.xlsx"]:
+        script.write_text("""export async function main(w, host) {
+            const dest = await (await host.fs.getScopeDirectory()).getDirectory('result');
+            await dest.createFile(""" + json.dumps(name) + """);
+        }""", encoding="utf-8")
+        run(1, *args, cwd=root)
+    assert target.read_bytes() == saved and not (scope / "escape.xlsx").exists()
+
+    script.write_text("""export async function main(w, host) {
+        const dir = await (await host.fs.getScopeDirectory()).mkdir('result');
+        await dir.createFile('unused.xlsx');
+        const first = new Workbook(), second = host.createWorkbook();
+        first.createWorksheet('One').getCell('A1').setValue(101);
+        first.createWorksheet('Two').getCell('A1').setValue(102);
+        second.getActiveCell().setValue(103);
+        const left = await dir.createFile('first.xlsx');
+        const stale = await dir.createFile('first.xlsx');
+        await first.saveAs(left);
+        await second.saveAs(await dir.createFile('second.xlsx'));
+        await second.saveAs(stale);
+    }""", encoding="utf-8")
+    # Both successful copies survive the subsequent conflict. A grant alone creates no file.
+    run(1, *args, cwd=root)
+    assert not (target.parent / "unused.xlsx").exists()
+    assert b">101<" in sheet_bytes(target.parent / "first.xlsx")
+    with ZipFile(target.parent / "first.xlsx") as result:
+        assert b">102<" in result.read("xl/worksheets/sheet2.xml")
+    assert b">103<" in sheet_bytes(target.parent / "second.xlsx")
+
+    script.write_text("""export async function main(w, host) {
+        const dir = await host.fs.getScopeDirectory();
+        const wb = host.createWorkbook();
+        await wb.saveAs(await dir.createFile('reserved.xlsx'));
+    }""", encoding="utf-8")
+    run(1, *args, "--out", scope / "reserved.xlsx", cwd=root)
+    assert not (scope / "reserved.xlsx").exists()
+
+
+def test_typescript(run, root, book):
+    script = root / "typed action.ts"
+    script.write_text("""export function main(input: QuickExcel.Workbook | null, host: QuickExcel.Host) {
+        if (input === null) {
+            const created: QuickExcel.MemoryWorkbook = new Workbook();
+            created.createWorksheet("Data").getCell("A1").setValue(171);
+            return created;
+        }
+        const cell = input.getActiveCell();
+        cell.setValue(Number(cell.getValue()) + 171);
+        return input;
+    }""", encoding="utf-8")
+    original = book.read_bytes()
+    for name, args, expected in [
+        ("typed-new", [script], b">171<"),
+        ("typed-input", [script, "--input", book], b">174<"),
+        ("typed-legacy", [book, "--script", script], b">174<"),
+    ]:
+        target = root / (name + ".xlsx")
+        run(0, "run", *args, "--out", target)
+        assert expected in sheet_bytes(target)
+
+    for suffix in [".tsx", ".d.ts"]:
+        unsupported = script.with_suffix(suffix)
+        unsupported.write_bytes(script.read_bytes())
+        run(2, "run", unsupported, "--input", book)
+        run(2, "run", book, "--script", unsupported)
+
+    script.write_text("""export async function main(w: QuickExcel.Workbook, host: QuickExcel.Host) {
+        await (await host.fs.getScopeDirectory()).mkdir("must-not-run");
+        const invalid: number = "text";
+        w.getActiveCell().setValue(invalid);
+    }""", encoding="utf-8")
+    report = root / "type-error.jsonl"
+    target = root / "type-error.xlsx"
+    result = run(1, "run", script, "--input", book, "--out", target, "--safe-scope", root, "--report", report)
+    assert (script.name + "(3,15): TS2322:").encode() in result.stderr, result.stderr
+    row = json.loads(report.read_text("utf-8"))
+    assert row["status"] == "failed" and row["errorCode"] == "CompilationFailed", row
+    assert not row["workbookPublished"] and row["fileEffects"] == "none", row
+    assert not target.exists() and not (root / "must-not-run").exists()
+    assert book.read_bytes() == original
+
+
 def test(cli, root, offline):
-    def run(code, *args, env=None):
-        result = subprocess.run([cli, *args], capture_output=True, timeout=90, env=env)
+    def run(code, *args, env=None, cwd=None):
+        result = subprocess.run([cli, *args], capture_output=True, timeout=90, env=env, cwd=cwd)
         assert result.returncode == code, (args, result.returncode, result.stdout, result.stderr)
         return result
 
@@ -46,6 +236,9 @@ def test(cli, root, offline):
     workbook(book)
     original = book.read_bytes()
     script = root / "action rules.js"
+    test_create_workbook(run, root, script, book)
+    test_scoped_creation(run, root, script)
+    test_typescript(run, root, book)
     script.write_text("export function main(w) {w.getActiveCell().setValue(157);}", encoding="utf-8")
     target = output / "single.xlsx"
     report = root / "single.jsonl"
@@ -90,7 +283,9 @@ def test(cli, root, offline):
     for value in [None, 42, "../outside.xlsx", "CON.xlsx", "template.xlsx", "wrong.csv"]:
         script.write_text("export async function main(w) {await w.saveAs(" + json.dumps(value) + ");}", encoding="utf-8")
         run(1, *named_args)
-    for body in ['return "ignored.xlsx";', 'await w.saveAs("rollback.xlsx"); throw Error("fail");',
+    script.write_text('export function main(w) { w.getActiveCell().setValue(1); return "ignored.xlsx"; }', encoding="utf-8")
+    run(0, *named_args)
+    for body in ['await w.saveAs("rollback.xlsx"); throw Error("fail");',
                  'await w.saveAs("one.xlsx"); await w.saveAs("two.xlsx");',
                  'w.files.writeText("//xlsq/data.txt","keep"); await w.saveAs("incompatible.xlsx");']:
         script.write_text("export async function main(w) {" + body + "}", encoding="utf-8")
@@ -114,22 +309,21 @@ def test(cli, root, offline):
                     ["--permissions", "network", "--allow-host", "https://example.com"]]:
         run(2, *single, *options)
     run(2, *single, env=dict(os.environ, QUICKEXCEL_NO_SCRIPTS="1"))
-    script.write_text("""let invoked = false;
-        export async function main(w,h) {
-          if(invoked) throw Error('state shared'); invoked=true;
+    script.write_text("""export async function main(w,h) {
           await Promise.resolve();
           try { await h.fs.getScopeDirectory(); throw Error('unexpected scope'); }
           catch(e) { if(e.code!=='PermissionDenied') throw e; }
           w.getActiveCell().setValue(158);
         }""", encoding="utf-8")
-    (source / "02.xlsx").write_bytes(b"broken")
-    (source / "03.xlsx").write_bytes(original)
-    (source / "~$temp.xlsx").write_bytes(b"skip")
-    batch_report = root / "batch.jsonl"
-    run(1, "batch", source, "--out-dir", output, "--script", script, "--report", batch_report)
-    rows = [json.loads(line) for line in batch_report.read_text("utf-8").splitlines()]
-    assert [r["status"] for r in rows] == ["ok", "failed", "ok"], rows
-    assert [Path(r["input"]).name for r in rows] == ["01.xlsx", "02.xlsx", "03.xlsx"]
+    broken = source / "02.xlsx"
+    broken.write_bytes(b"broken")
+    for path, code in [(book, 0), (broken, 1)]:
+        receipt = root / (path.stem + ".jsonl")
+        dest = output / path.name
+        run(code, "run", script, "--input", path, "--out", dest, "--report", receipt)
+        row = json.loads(receipt.read_text("utf-8"))
+        assert row["input"] == str(path) and row["status"] == ("ok" if code == 0 else "failed"), row
+        assert row["workbookPublished"] == dest.exists() == (code == 0), row
     script.write_text("export function main(w){ w.files.writeText('//xlsq/scripts/external.js','export function main() {}'); }", encoding="utf-8")
     rewritten = output / "modules.xlsx"
     run(1, "run", book, "--out", rewritten, "--script", script)
@@ -175,8 +369,8 @@ def test(cli, root, offline):
             if (cell.getValue() !== 3) throw Error('detached snapshot changed');
             await copy.close();
         }}""", encoding="utf-8")
-        run(0, "run", book, "--out", output / "snapshot.xlsx", "--script", script, "--permissions", "network,fs",
-            "--safe-scope", root, "--allow-host", "127.0.0.1")
+        run(0, "run", script, "--input", book, "--out", output / "snapshot.xlsx",
+            "--safe-scope", ".", "--allow-host", "127.0.0.1", cwd=root)
         assert selected.read_bytes() == b"replacement"
         for mode in ["fs", "network", "network,fs"]:
             operations = []
@@ -238,8 +432,8 @@ def test(cli, root, offline):
             receipt = root / f"{case}.jsonl"
             dest = root / case
             dest.mkdir()
-            proc = subprocess.Popen([cli, "batch", source, "--pattern", "0*.xlsx",
-                "--out-dir", dest, "--script", script, "--permissions", "network", "--allow-host", "127.0.0.1",
+            proc = subprocess.Popen([cli, "run", script, "--input", book,
+                "--out", dest / "01.xlsx", "--allow-host", "127.0.0.1",
                 "--report", receipt], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
             try:
@@ -263,12 +457,12 @@ def test(cli, root, offline):
                 rows = [json.loads(line) for line in receipt.read_text("utf-8").splitlines()]
                 if case == "conflict":
                     assert (dest / "01.xlsx").read_bytes() == b"competing creator"
-                    assert rows[0]["errorCode"] == "OutputConflict" and rows[-1]["workbookPublished"]
+                    assert len(rows) == 1 and rows[0]["errorCode"] == "OutputConflict" and not rows[0]["workbookPublished"]
                 elif case == "cancel":
                     assert len(rows) == 1 and rows[0]["status"] == "cancelled" and not list(dest.iterdir())
                     assert rows[0]["httpEffects"] == "possiblySent"
                 else:
-                    assert (dest / "01.xlsx").exists() and not (dest / "03.xlsx").exists()
+                    assert b">160<" in sheet_bytes(dest / "01.xlsx")
             finally:
                 resume.set()
                 if proc.poll() is None:
@@ -277,7 +471,7 @@ def test(cli, root, offline):
         server.shutdown()
     assert (root / "effects/receipt").read_bytes() == b"applied"
     assert (root / "lookup.txt").read_bytes() == b"updated"
-    assert hashlib.sha256((source / "03.xlsx").read_bytes()).digest() == hashlib.sha256(original).digest()
+    assert book.read_bytes() == original
 
 
 if __name__ == "__main__":

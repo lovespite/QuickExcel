@@ -23,6 +23,9 @@ declare namespace QuickExcel {
 
   /** The entry point of an action module. One module can declare one action. */
   type Main = (workbook: Workbook, host: Host) => void | Promise<unknown>;
+  /** External quickxl-cli script. The input is null when omitted. Return a workbook to select it for --out. */
+  type CliMain = (workbook: Workbook | null, host: Host) =>
+    void | Workbook | MemoryWorkbook | Promise<void | Workbook | MemoryWorkbook>;
 
   /** String storage; quotas count UTF-8 key + value bytes. Entries use ordinal key order.
    * Available inside initialization, actions, events and console transactions. */
@@ -53,7 +56,27 @@ declare namespace QuickExcel {
     readonly files: VirtualFiles;
   }
 
+  /** Independent workbook for the current Action. */
+  interface MemoryWorkbook extends Omit<Workbook, 'files'> {
+    /** Create a worksheet, reusing the initial blank sheet on the first call when possible. */
+    createWorksheet(name?: string): Worksheet;
+  }
+
+  interface Worksheet {
+    /** Get one cell by its A1 address. */
+    getCell(address: string): Range;
+  }
+
+  namespace Selected {
+    interface Worksheet {
+      /** Get one cell by its A1 address. */
+      getCell(address: string): Range;
+    }
+  }
+
   interface V4HostExtensions {
+    /** Create an independent workbook in memory, equivalent to new Workbook(). */
+    createWorkbook(): MemoryWorkbook;
     /** User-selected local files and directories in a Windows v4 Action. Handles expire when the Action ends. */
     readonly fs: UserFileSystem;
   }
@@ -132,12 +155,12 @@ declare namespace QuickExcel {
 
   interface WorkbookSaveAs {
     /** Publish a copy to a writable file selected for this Action. XLSQ includes scripts, package files and localStorage.
-     * XLSX contains the Excel workbook and its formulas. The source stays open at its original location. */
-    saveAs(file: FileHandle, type: "xlsx" | "xlsq"): Promise<void>;
+     * XLSX contains the Excel workbook and its formulas. Omit type to infer it from the filename extension. */
+    saveAs(file: FileHandle, type?: "xlsx" | "xlsq"): Promise<void>;
   }
 
   type ActiveWorkbookSaveAs = WorkbookSaveAs & {
-    /** In quickxl-cli, capture the active workbook as the job's XLSX output. A bare filename saves beside the input unless --out is supplied. */
+    /** Capture the CLI job's XLSX output. Unless --out is supplied, save beside the input or in the working directory if there is no input. */
     saveAs(fileName: string): Promise<void>;
   };
 
@@ -157,6 +180,10 @@ declare namespace QuickExcel {
     entries(): AsyncIterable<FsEntryInfo>;
     getFile(name: string, options?: { fileMode?: FileMode; fileAccess?: FileAccess }): Promise<FileHandle>;
     getDirectory(name: string, options?: { create?: boolean }): Promise<DirectoryHandle>;
+    /** Get or create a direct child directory. */
+    mkdir(name: string): Promise<DirectoryHandle>;
+    /** Get a writable handle for a new file. Fails if the name already exists. */
+    createFile(name: string): Promise<FileHandle>;
     /** Requires allowDelete. Removing a nonempty directory also requires recursive: true. */
     removeEntry(name: string, options?: { recursive?: boolean }): Promise<void>;
   }
@@ -275,6 +302,7 @@ declare namespace QuickExcel {
 
 /** Host extensions during module initialization and every action, event or console request. */
 declare const host: QuickExcel.Host;
+declare const Workbook: { new(): QuickExcel.MemoryWorkbook };
 /** Writes to the script workspace debug console. Output appears after execution. */
 declare const console: {
   log(...values: unknown[]): void;

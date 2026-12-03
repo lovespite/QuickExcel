@@ -448,12 +448,13 @@ public sealed partial class JscSession
                 } else {
                     const main = mains[name];
                     if (typeof main !== 'function') throw new ScriptError('ItemNotFound', '找不到操作入口：' + name);
-                    promise = promiseResolve(main(workbook, host));
+                    promise = promiseResolve(main(request.omitWorkbook === true ? null : workbook, host));
                 }
-                promise.then(() => {
+                promise.then(result => {
                     if (hostWriteFailed || fileFailed) throw new ScriptError('TransactionAborted', '有一次写入失败，本次变更未提交。');
                     if (fetchWaiters.size) throw new TypeError('The action must await or return every fetch request.');
                     if (fileWaiters.size) throw new TypeError('The action must await every file operation.');
+                    if (request.selectOutput === true) selectWorkbookOutput(result, request.omitWorkbook === true);
                     if (name === '@initialize') initialized = true;
                     progress.patch = { operationId: request.operationId, baseRevision: request.snapshot.baseRevision, name, edits: [], fileEdits: runFiles ? runFiles.edits : [] };
                     progress.pending = false; cleanup();

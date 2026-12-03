@@ -6,10 +6,6 @@ namespace QuickExcel.Runtime;
 /// <summary>Identities of host-owned files and reserved output names for an entire job.</summary>
 public sealed class AutomationFileScope
 {
-    public static bool SameDirectory(string first, string second) =>
-        (WorkbookIdentity(first) ?? throw new DirectoryNotFoundException(first)) ==
-        (WorkbookIdentity(second) ?? throw new DirectoryNotFoundException(second));
-
     private readonly HashSet<Identity> _files = [];
     private readonly Dictionary<Identity, HashSet<string>> _reserved = [];
     internal Target DirectoryTarget { get; }
@@ -55,8 +51,18 @@ public sealed class AutomationFileScope
 public sealed class AutomationActionAccess(AutomationFileScope? scope, string? inputPath = null, string? explicitOutput = null)
 {
     private string? _selectedPath;
+    private readonly string _outputDirectory = inputPath is null ? Environment.CurrentDirectory : Path.GetDirectoryName(inputPath)!;
+    internal bool HasInput => inputPath is not null;
+    internal bool HasExplicitOutput => explicitOutput is not null;
     public string? OutputPath => explicitOutput ?? _selectedPath;
     public WorkbookSnapshot? OutputSnapshot { get; private set; }
+
+    internal void SelectOutput(WorkbookSnapshot snapshot)
+    {
+        if (!HasExplicitOutput) throw UserFileError.Invalid();
+        // A named saveAs captures the state at invocation and takes precedence.
+        OutputSnapshot ??= snapshot;
+    }
 
     internal void StageOutput(string name, WorkbookSnapshot snapshot)
     {
@@ -64,8 +70,7 @@ public sealed class AutomationActionAccess(AutomationFileScope? scope, string? i
         if (!name.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ||
             string.IsNullOrWhiteSpace(Path.GetFileNameWithoutExtension(name)))
             throw new UserFileError("InvalidArgument", "saveAs requires an .xlsx filename with a nonempty stem.");
-        if (inputPath is null) throw UserFileError.Unsupported();
-        var path = explicitOutput ?? Path.Combine(Path.GetDirectoryName(inputPath)!, name);
+        var path = explicitOutput ?? Path.Combine(_outputDirectory, name);
         if (OutputPath is not null && !StringComparer.OrdinalIgnoreCase.Equals(OutputPath, path))
             throw new UserFileError("Conflict", "The Action already selected a different output filename.");
         if (OutputPath is null) scope?.Reserve(path);

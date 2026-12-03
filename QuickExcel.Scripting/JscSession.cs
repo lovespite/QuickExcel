@@ -115,7 +115,10 @@ public sealed partial class JscSession : IDisposable
                     automatic = options.automatic === true;
                     if (automatic) {
                         workbook = activeWorkbookModel.makeWorkbook();
-                        host = freeze({ localStorage, sessionStorage, values: host.values, permissions, fs: userFileSystem });
+                        Object.defineProperty(globalThis, 'Workbook', { value: MemoryWorkbook });
+                        host = freeze({ localStorage, sessionStorage, values: host.values, permissions, fs: userFileSystem,
+                            createWorkbook: () => new MemoryWorkbook()
+                        });
                     }
                     Object.defineProperty(globalThis, 'host', { value: host });
                     Object.defineProperty(globalThis, 'console', { value: console });

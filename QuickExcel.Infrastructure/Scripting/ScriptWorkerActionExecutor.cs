@@ -89,7 +89,8 @@ public sealed class ScriptWorkerActionExecutor(string? executablePath = null, Au
         }
         var adapter = request.Model is null ? null : new ScriptModelAdapter(request, linked.Token);
         using var deadlines = new ScriptPickerDeadline(linked, runtime, elapsed, timeLimit);
-        var allowFiles = isAction && request.Snapshot.ScriptModules.ScriptApiVersion == 4 && (request.UserFilePicker is not null || automation is not null);
+        // The broker also owns memory workbooks. OS files still require a picker or scope grant.
+        var allowFiles = isAction && request.Snapshot.ScriptModules.ScriptApiVersion == 4;
         using var files = allowFiles ? new ScriptUserFiles(request, deadlines.Begin, runtime.RoundCancellation, automation) : null;
         var networkRequests = 0;
         ModelReply HostCall(ModelCall call)
@@ -132,6 +133,8 @@ public sealed class ScriptWorkerActionExecutor(string? executablePath = null, Au
         {
             LiveModel = request.Model is not null,
             AllowUserFiles = allowFiles,
+            OmitWorkbook = isAction && automation is { HasInput: false },
+            SelectOutput = isAction && automation is { HasExplicitOutput: true },
             MaxNetworkBodyBytes = networkOptions.BodyLimitBytes,
             AllowNetwork = request.ConsoleSource is null && request.Event is null && !request.Name.StartsWith('@') &&
                 request.Snapshot.ScriptModules.EntriesFor("actions").Contains(request.Name),

@@ -56,6 +56,7 @@ declare namespace QuickExcel {
 
   interface Host { readonly fs: UserFileSystem; }
   interface UserFileSystem {
+    getScopeDirectory(): Promise<DirectoryHandle>;
     getUserSelectedFiles(options: FileSelectOptions): Promise<readonly FileHandle[]>;
     getUserSelectedDirectory(options: DirectorySelectOptions & { multiSelect: true }):
       Promise<readonly DirectoryHandle[]>;
@@ -111,6 +112,8 @@ declare namespace QuickExcel {
     getFile(name: string, options?: { fileMode?: FileMode; fileAccess?: FileAccess }):
       Promise<FileHandle>;
     getDirectory(name: string, options?: { create?: boolean }): Promise<DirectoryHandle>;
+    mkdir(name: string): Promise<DirectoryHandle>;
+    createFile(name: string): Promise<FileHandle>;
     removeEntry(name: string, options?: { recursive?: boolean }): Promise<void>;
   }
 }
@@ -118,6 +121,7 @@ declare namespace QuickExcel {
 
 - `name` 和 `type` 可直接读取。`stat()` 查询当前已发布状态。目录大小和平台未提供的时间返回 `null`。尚未创建的保存目标返回 `exists: false`，大小、时间均为 `null`；已存在的空文件大小为 0。原有对象被调换后，旧句柄报告失效。流的 `length` 单独反映草稿。
 - `entries()` 分页枚举直接子项，返回元数据。访问孙辈时在子目录句柄上继续调用相同方法，无需再次选择。仅接受一个直接子项名，不接收绝对路径、相对路径串或父目录引用。枚举不保证排序；读目录期间发生修改时允许报告冲突。
+- 12.0.0 起，`await dir.mkdir(name)` 创建子目录或返回已有目录。`await dir.createFile(name)` 取得新文件的可写句柄，已有同名目标时报冲突。取得句柄时尚未写入文件，发布时仍要求目标不存在。CLI 可通过 `await host.fs.getScopeDirectory()` 取得 `--safe-scope` 授权的目录。
 - `r` 允许列举和读取；`w` 允许按已知名称打开、创建和写入；`rw` 合并两者。基本元数据随取得的句柄可读。`getFile` 默认 `open` 并继承目录的读写权限，显式请求只能收窄。子文件沿用上表的打开规则；目录写授权涵盖其下文件覆盖。`getDirectory(name, { create: true })` 在已有同名目录时返回该目录，新建子目录须有写权限，名称被文件占用则报冲突。
 - 删除只接受父目录句柄加子项名，须有 `allowDelete`。默认能删文件或空目录，非空目录须显式给出 `{ recursive: true }`。没有删除所选根或从单独选中的文件反查父目录的接口。`release()` 释放这个句柄，已打开的流和已取得的子句柄分别管理；所有授权随 Action 统一到期。
 
@@ -136,7 +140,7 @@ declare namespace QuickExcel {
 | `range.getValues()`、`range.setValues(matrix)` | 读取或写入二维值矩阵。空白读为 `""`。清空内容用 `range.clear(QuickExcel.ClearApplyTo.contents)`。 |
 | `range.getFormulas()`、`range.setFormula("=A2*B2")` | 读取矩阵中的公式文本及非公式单元格的值，或写入公式。内置公式按草稿当前内容重算。 |
 | `range.getFormat().getFont().setBold(true)`、`range.setNumberFormat("0.00")` | 设置字体和数字格式。填充、边框、对齐与行高列宽沿用宿主对象方法。 |
-| `await book.saveAs(file, type)` | 将当前草稿保存到另一个可写文件，`type` 为 `"xlsx"` 或 `"xlsq"`。 |
+| `await book.saveAs(file, type)` | 将当前草稿保存到另一个可写文件，`type` 为 `"xlsx"` 或 `"xlsq"`。省略时按目标文件名的扩展名推断。 |
 | `await book.close()`、`await book.abort()` | 分别发布并关闭、放弃并关闭。只读工作簿关闭时释放资源。 |
 
 例如，读取用户所选报表的单价和数量，把金额公式写回同一张表，并把本次金额带回当前工作簿：
@@ -181,6 +185,10 @@ export async function main(workbook: QuickExcel.Workbook, host: QuickExcel.Host)
 
 QuickExcel 11.1.0 起，CLI 中的活动工作簿还支持 `await workbook.saveAs("项目号.xlsx")`。此调用为当前任务指定主输出，默认保存在输入模板所在目录。CLI 在 Action 成功后写入调用时的工作簿快照。仅使用此重载无需授予 `fs` 权限。[CLI 调用与输出规则](89-headless-xlsx-automation-plan.md)
 
+12.0.0 起，v4 Action 可用 `host.createWorkbook()` 或 `new Workbook()` 同步创建多个独立工作簿。它们的类型为 `QuickExcel.MemoryWorkbook`，仅在本次 Action 内有效，不提供活动工作簿的 `files` 属性。新建后可直接用 `book.createWorksheet("明细").getCell("A1").setValue("项目号")` 命名第一张工作表并写入单元格。调用 `await book.saveAs(file)` 时可省略格式参数，按目标文件名的 `.xlsx` 或 `.xlsq` 扩展名推断格式。
+
+`quickxl-cli.exe run demo.js` 省略 `--input` 时，`main` 的 `workbook` 参数为 `null`。新建的工作簿也可用 `await book.saveAs("项目号.xlsx")` 指定主输出，无输入时默认保存在 CLI 的当前工作目录。显式指定的 `--out` 路径优先。[无输入文件的脚本示例](89-headless-xlsx-automation-plan.md#省略输入文件) · [在授权目录保存多个文件](89-headless-xlsx-automation-plan.md#在授权目录保存多个文件)
+
 ```typescript
 export async function main(workbook: QuickExcel.Workbook, host: QuickExcel.Host) {
   const [target] = await host.fs.getUserSelectedFiles({
@@ -193,7 +201,7 @@ export async function main(workbook: QuickExcel.Workbook, host: QuickExcel.Host)
 
 `xlsx` 保存工作表、公式、格式及其他受支持的 Excel 内容。依赖 QuickExcel 脚本的公式仍保留公式文本，需要运行这些脚本时请选择 `xlsq`。`xlsq` 还保存脚本模块、签名、`//xlsq/` 附件及 `localStorage`。副本取自调用 `saveAs` 时的草稿，即使稍后才 `await`，在两者之间对当前工作簿的修改也只留在原工作簿。`sessionStorage`、`//temp/` 和 `//mem/` 只属于当前会话。
 
-成功返回时，副本已原子写入目标文件。之后的 Action 回滚、撤销或 `abort()` 都不会删除它。外部工作簿仍绑定原文件，例如对 `const book = await source.openWorkbook()` 完成编辑后，调用 `await book.saveAs(target, "xlsq")`，再调用 `await book.abort()` 即可只保留副本；`await book.close()` 则会将待提交的编辑写回原文件。只读源工作簿也可另存。目标冲突时，磁盘上的已有文件得以保留，可以重新选择目标后重试。
+**传入文件句柄时**，`saveAs` 成功返回即表示副本已原子写入目标文件。之后的 Action 回滚、撤销或 `abort()` 都不会删除它。外部工作簿仍绑定原文件。例如，对 `const book = await source.openWorkbook()` 完成编辑后，调用 `await book.saveAs(target, "xlsq")`，再调用 `await book.abort()` 即可只保留副本。`await book.close()` 则会将待提交的编辑写回原文件。只读源工作簿也可另存。目标冲突时，磁盘上的已有文件得以保留，可以重新选择目标后重试。
 
 ## 二进制和文本流
 
