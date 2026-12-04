@@ -52,8 +52,8 @@ public sealed partial class MainWindow
         actions.Children.Add(money);
         actions.Children.Add(Symbol("%", UiText.Get("百分比样式"), () => ApplyStyleAsync(new(NumberFormatId: 9))));
         actions.Children.Add(Symbol(",", UiText.Get("千位分隔样式"), () => ApplyStyleAsync(new(NumberFormatId: 4))));
-        actions.Children.Add(RibbonButton(RibbonIcon.IncreaseDecimals, UiText.Get("增加小数位"), () => PrecisionAsync(1)));
-        actions.Children.Add(RibbonButton(RibbonIcon.DecreaseDecimals, UiText.Get("减少小数位"), () => PrecisionAsync(-1)));
+        actions.Children.Add(RibbonButton(RibbonIcon.DecreaseDecimals, UiText.Get("增加小数位"), () => PrecisionAsync(1)));
+        actions.Children.Add(RibbonButton(RibbonIcon.IncreaseDecimals, UiText.Get("减少小数位"), () => PrecisionAsync(-1)));
         var more = RibbonButton(RibbonIcon.NumberFormat, UiText.Get("其他数字格式"), NumberFormatAsync);
         more.Height = more.MinHeight = 26; more.Margin = new(0); more.HorizontalAlignment = HorizontalAlignment.Right;
         var body = new StackPanel { Spacing = 3 }; body.Children.Add(dropdown); body.Children.Add(actions); body.Children.Add(more);
