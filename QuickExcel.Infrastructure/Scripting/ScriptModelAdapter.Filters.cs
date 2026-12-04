@@ -44,6 +44,7 @@ internal sealed partial class ScriptModelAdapter
             Arity(args, 0); if (filter is not null)
             {
                 if (filter.Range.Count > MaxReadCells) throw new ModelFailure("BudgetExceeded", "筛选重应用超过预算。");
+                if (filter.SavedFilteredRows is not null) { Commit(new(filter.Range, filter.Columns)); return null; }
                 Spend((int)filter.Range.Count, false); Model.PrepareValueRead(sheet.Id, filter.Range, cancellation);
                 _ = WorksheetFilterEngine.Evaluate(Model.ValueView, sheet.Id, cancellationToken: cancellation);
             }

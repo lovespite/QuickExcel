@@ -102,6 +102,22 @@ public sealed class ScriptP1Tests
     }
 
     [Fact]
+    public void ReapplyingSavedNonblankFilterUsesCurrentValuesAndCanBeUndone()
+    {
+        using var doc = Document("function main(workbook){workbook.getActiveWorksheet().getAutoFilter().reapply();}");
+        var id = doc.Snapshot.Sheets[0].Id;
+        var filter = new WorksheetAutoFilter(new(0, 0, 3, 0),
+            [new(0, new(first: new(AutoFilterComparison.NotEqual, " ")))])
+            .WithSavedFilteredRows([2]);
+        doc.Session.Execute(new SetAutoFilterCommand(id, filter));
+        Run(doc);
+        Assert.Null(doc.Snapshot.Sheets[0].Data.Filter!.SavedFilteredRows);
+        Assert.Equal(new[] { 1, 2, 3 }, WorksheetFilterEngine.Evaluate(doc.Snapshot, id).Order());
+        Assert.True(doc.Undo());
+        Assert.Equal(2, Assert.Single(WorksheetFilterEngine.Evaluate(doc.Snapshot, id)));
+    }
+
+    [Fact]
     public void WorksheetFilterAndRangeSortUseRelativeColumnIndexes()
     {
         using var doc = Document("""

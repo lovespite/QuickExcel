@@ -52,6 +52,8 @@ internal static class XlsxTextCompatibility
                 !content.HasElements && Only(content, "chartTrackingRefBase") && (string?)content.Attribute("chartTrackingRefBase") is "0" or "1" or "true" or "false",
             "{B58B0392-4F1F-4190-BB64-5DF3571DCE5F}" => content.Name == features + "calcFeatures" && content.Attributes().All(a => a.IsNamespaceDeclaration) &&
                 content.Elements().All(f => f.Name == features + "feature" && !f.HasElements && Only(f, "name") && ((string?)f.Attribute("name"))?.Length is > 0 and <= 255),
+            "{7626C862-2A13-11E5-B345-FEFF819CDC9F}" => content.Name == XName.Get("extCalcPr", "http://schemas.libreoffice.org/") &&
+                !content.HasElements && Only(content, "stringRefSyntax") && (string?)content.Attribute("stringRefSyntax") == "ExcelA1",
             _ => false
         };
     }

@@ -36,6 +36,12 @@ public static class WorksheetFilterEngine
         foreach (var filter in sheet.Data.AllFilters)
         {
         if (filter.Columns.Count == 0) continue;
+        if (filter.SavedFilteredRows is { } saved)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            hidden.UnionWith(saved);
+            continue;
+        }
         RequireColorScope(sheet, filter);
         CellValue ReadValue(int row, int column)
         {

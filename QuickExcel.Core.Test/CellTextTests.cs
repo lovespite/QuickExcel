@@ -12,6 +12,8 @@ public sealed class CellTextTests : IDisposable
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "QuickExcel-cell-text-" + Guid.NewGuid().ToString("N"));
     private readonly TypedWorkbookStorage _storage = new();
     private static readonly XNamespace Main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    private static readonly XNamespace Revision = "http://schemas.microsoft.com/office/spreadsheetml/2014/revision";
+    private static readonly XNamespace Mc = "http://schemas.openxmlformats.org/markup-compatibility/2006";
     private string FilePath(string name) => Path.Combine(_folder, name);
     public CellTextTests() => Directory.CreateDirectory(_folder);
     public void Dispose() => Directory.Delete(_folder, true);
@@ -150,13 +152,30 @@ public sealed class CellTextTests : IDisposable
             """);
         var annotated = new WorksheetSnapshot(sheet.Id, sheet.Name, sheet.Cells, annotations: new(sheet.Annotations.Links, sheet.Annotations.Notes, drawing));
         book = book.WithSheets([annotated, book.Sheets[1]]); var path = FilePath("vml.xlsx"); _storage.Save(path, book);
+        var uid = Guid.NewGuid();
+        EditPart(path, "xl/comments1.xml", xml =>
+        {
+            xml.Root!.SetAttributeValue(XNamespace.Xmlns + "rev", Revision);
+            xml.Root.SetAttributeValue(Mc + "Ignorable", "rev");
+            var comment = xml.Descendants(Main + "comment").Single();
+            comment.SetAttributeValue("shapeId", 0);
+            comment.SetAttributeValue(Revision + "uid", uid.ToString("B"));
+        });
         var opened = _storage.Open(path); Assert.Equal(drawing, opened.Sheets[0].Annotations.NoteDrawing);
+        Assert.Empty(opened.FileState!.CompatibilityIssues);
+        var expected = sheet.Annotations.Notes[new(2, 0)] with { RevisionId = uid, ShapeId = 0 };
+        Assert.Equal(expected, opened.Sheets[0].Annotations.Notes[new(2, 0)]);
         using (var session = new DocumentSession(opened))
         {
             session.Execute(new SetCellsCommand([new(new(opened.Sheets[0].Id, 5, 5), CellContent.FromLiteral(CellValue.FromNumber(2)))]));
             _storage.Save(path, session.Snapshot);
+            var edited = new RichCellText([new("updated")]);
+            session.Execute(new SetNoteCommand(opened.Sheets[0].Id, new(2, 0), new(expected.Author, edited), flattenRichText: true));
+            Assert.Equal(expected with { Text = edited }, session.Snapshot.Sheets[0].Annotations.Notes[new(2, 0)]);
         }
-        Assert.Equal(drawing, _storage.Open(path).Sheets[0].Annotations.NoteDrawing);
+        var reopened = _storage.Open(path);
+        Assert.Empty(reopened.FileState!.CompatibilityIssues);
+        Assert.True(opened.Sheets[0].Annotations.ContentEquals(reopened.Sheets[0].Annotations));
         EditPart(path, "xl/drawings/notes1.vml", xml => xml.Root!.Add(new XElement(XName.Get("rect", "urn:schemas-microsoft-com:vml"))));
         var unsupported = _storage.Open(path); Assert.Contains(unsupported.FileState!.CompatibilityDiagnostics, d => d.Feature == "comments/vml");
         var original = File.ReadAllBytes(path);
@@ -164,5 +183,23 @@ public sealed class CellTextTests : IDisposable
         blocked.Execute(new SetCellsCommand([new(new(unsupported.Sheets[0].Id, 5, 5), CellContent.FromLiteral(CellValue.FromNumber(3)))]));
         Assert.Throws<WorkbookCompatibilityException>(() => _storage.Save(FilePath("blocked.xlsx"), blocked.Snapshot));
         Assert.Equal(original, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void InvalidNoteIdsAndUnknownRevisionAttributesStillProduceDiagnostics()
+    {
+        var path = FilePath("bad-note.xlsx"); _storage.Save(path, Book());
+        EditPart(path, "xl/comments1.xml", xml =>
+        {
+            xml.Root!.SetAttributeValue(XNamespace.Xmlns + "xr", Revision);
+            xml.Root.SetAttributeValue(Mc + "Ignorable", "xr");
+            var comment = xml.Descendants(Main + "comment").Single();
+            comment.SetAttributeValue("shapeId", "-1");
+            comment.SetAttributeValue(Revision + "uid", "invalid");
+            comment.SetAttributeValue(Revision + "unknown", "A2");
+        });
+        var diagnostics = _storage.Open(path).FileState!.CompatibilityDiagnostics;
+        foreach (var attribute in new[] { "shapeId", "uid", "unknown" })
+            Assert.Contains(diagnostics, d => d.Feature == "comment/@" + attribute);
     }
 }

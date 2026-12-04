@@ -7,7 +7,7 @@ using static QuickExcel.Storage.TypedStyles;
 
 namespace QuickExcel.Storage;
 
-/// <summary>Dependency-free document properties, plus a verified worksheet title index.
+/// <summary>Dependency-free document properties, plus verified worksheet and named-range title indexes.
 /// Unknown elements, linked custom properties and outbound relationships never enter the whitelist.</summary>
 internal static class XlsxMetadata
 {
@@ -27,9 +27,9 @@ internal static class XlsxMetadata
         new("custom", Rel.NamespaceName + "/custom-properties", "application/vnd.openxmlformats-officedocument.custom-properties+xml", Custom + "Properties")
     ];
 
-    public static void Inspect(XlsxPackage package, IReadOnlyList<string> sheetNames) => _ = Read(package, sheetNames);
+    public static void Inspect(XlsxPackage package, WorkbookSnapshot model) => _ = Read(package, model);
 
-    private static List<PropertyPart> Read(XlsxPackage package, IReadOnlyList<string> sheetNames)
+    private static List<PropertyPart> Read(XlsxPackage package, WorkbookSnapshot model)
     {
         var result = new List<PropertyPart>();
         foreach (var spec in Specs)
@@ -42,7 +42,7 @@ internal static class XlsxMetadata
             {
                 "core" => CoreProperties(root),
                 "custom" => CustomProperties(root),
-                _ => AppProperties(root, sheetNames)
+                _ => AppProperties(root, model)
             };
             if (safe) result.Add(new(spec, path, root, package.BinaryPart(path)));
             else package.Loss(path + ": 文档属性含白名单以外的结构或依赖，编辑后不能可靠保留。", "metadata/" + spec.Name, path);
@@ -98,7 +98,18 @@ internal static class XlsxMetadata
             _ => false
         };
     }
-    private static bool AppProperties(XElement root, IReadOnlyList<string> sheetNames)
+    private static IEnumerable<string> NamedTitles(WorkbookSnapshot model)
+    {
+        foreach (var name in model.DefinedNames)
+            yield return name.Scope is { } id ? model.GetSheet(id).Name + "!" + name.Name : name.Name;
+        foreach (var sheet in model.Sheets)
+        {
+            if (!sheet.Printing.Areas.IsEmpty) yield return sheet.Name + "!Print_Area";
+            if (!sheet.Printing.Titles.IsEmpty) yield return sheet.Name + "!Print_Titles";
+        }
+    }
+
+    private static bool AppProperties(XElement root, WorkbookSnapshot model)
     {
         if (!UniqueChildren(root)) return false;
         foreach (var e in root.Elements())
@@ -118,25 +129,31 @@ internal static class XlsxMetadata
         if (headings.Elements().Count() != 1 || titles.Elements().Count() != 1) return false;
         var h = headings.Elements().Single(); var t = titles.Elements().Single();
         if (h.Name != Vt + "vector" || !Attributes(h, "size", "baseType") || (string?)h.Attribute("baseType") != "variant" ||
-            (string?)h.Attribute("size") != "2" || h.Elements().Count() != 2 ||
+            (string?)h.Attribute("size") is not ("2" or "4") || h.Elements().Count().ToString(CultureInfo.InvariantCulture) != (string?)h.Attribute("size") ||
             h.Elements().Any(e => e.Name != Vt + "variant" || !Attributes(e) || e.Elements().Count() != 1)) return false;
-        var label = h.Elements().First().Elements().Single(); var count = h.Elements().Last().Elements().Single();
-        // Other groups/localizations require a separately verified mapping, even if their titles happen to match.
-        return label.Name == Vt + "lpstr" && Scalar(label) && label.Value is "Worksheets" or "工作表" && count.Name == Vt + "i4" && Scalar(count) &&
-            count.Value == sheetNames.Count.ToString(CultureInfo.InvariantCulture) && t.Name == Vt + "vector" && Attributes(t, "size", "baseType") &&
-            (string?)t.Attribute("baseType") == "lpstr" && (string?)t.Attribute("size") == count.Value &&
-            t.Elements().All(e => e.Name == Vt + "lpstr" && Scalar(e)) &&
-            t.Elements().Select(e => Decode(e.Value)).SequenceEqual(sheetNames);
+        var fields = h.Elements().Select(e => e.Elements().Single()).ToArray();
+        bool Group(int i, string english, string chinese, int size) =>
+            fields[i].Name == Vt + "lpstr" && Scalar(fields[i]) && (fields[i].Value == english || fields[i].Value == chinese) &&
+            fields[i + 1].Name == Vt + "i4" && Scalar(fields[i + 1]) && fields[i + 1].Value == size.ToString(CultureInfo.InvariantCulture);
+        var sheets = model.Sheets.Length;
+        var names = fields.Length == 4 ? NamedTitles(model).ToArray() : [];
+        if (!Group(0, "Worksheets", "工作表", sheets) || fields.Length == 4 && !Group(2, "Named Ranges", "命名范围", names.Length) ||
+            t.Name != Vt + "vector" || !Attributes(t, "size", "baseType") || (string?)t.Attribute("baseType") != "lpstr" ||
+            (string?)t.Attribute("size") != (sheets + names.Length).ToString(CultureInfo.InvariantCulture) ||
+            t.Elements().Count() != sheets + names.Length || t.Elements().Any(e => e.Name != Vt + "lpstr" || !Scalar(e))) return false;
+        var values = t.Elements().Select(e => Decode(e.Value));
+        return values.Take(sheets).SequenceEqual(model.Sheets.Select(s => s.Name)) &&
+            values.Skip(sheets).Order(StringComparer.Ordinal).SequenceEqual(names.Order(StringComparer.Ordinal));
     }
 
     private static List<PropertyPart> Source(WorkbookSnapshot snapshot, CancellationToken cancellationToken = default) => snapshot.FileState is { } state
-        ? Read(new XlsxPackage(state.OriginalWorkbook.ToArray(), new(cancellationToken)), state.OriginalModel.Sheets.Select(s => s.Name).ToArray()) : [];
-    private static bool TitlesChanged(WorkbookSnapshot snapshot) => snapshot.FileState is { } state &&
-        !snapshot.Sheets.Select(s => s.Name).SequenceEqual(state.OriginalModel.Sheets.Select(s => s.Name));
+        ? Read(new XlsxPackage(state.OriginalWorkbook.ToArray(), new(cancellationToken)), state.OriginalModel) : [];
+    private static bool TitlesChanged(PropertyPart part, WorkbookSnapshot snapshot) =>
+        part.Spec.Name == "app" && !AppProperties(part.Root, snapshot);
 
     public static IEnumerable<WorkbookSavePart> Plan(WorkbookSnapshot snapshot) => Source(snapshot).Select(p =>
-        new WorkbookSavePart(p.Path, p.Spec.Name == "app" && p.Root.Element(App + "TitlesOfParts") is not null && TitlesChanged(snapshot) ? "update-sheet-titles" : "preserve",
-            p.Spec.Name == "app" ? "已验证的静态属性；工作表标题索引依赖名称和顺序。" : "已验证的无关系标量属性，不依赖单元格与工作表。"));
+        new WorkbookSavePart(p.Path, TitlesChanged(p, snapshot) ? "update-sheet-titles" : "preserve",
+            p.Spec.Name == "app" ? "已验证的静态属性和工作表、命名范围标题索引。" : "已验证的无关系标量属性，不依赖单元格与工作表。"));
 
     public static void Write(WorkbookSnapshot snapshot, Dictionary<string, byte[]> parts, XElement relationships, XElement types, CancellationToken cancellationToken)
     {
@@ -144,13 +161,25 @@ internal static class XlsxMetadata
         {
             var path = "docProps/" + part.Spec.Name + ".xml";
             var bytes = part.Bytes;
-            if (part.Spec.Name == "app" && part.Root.Element(App + "TitlesOfParts") is not null && TitlesChanged(snapshot))
+            if (TitlesChanged(part, snapshot))
             {
                 var root = new XElement(part.Root);
-                root.Element(App + "HeadingPairs")!.Descendants(Vt + "i4").Single().Value = snapshot.Sheets.Length.ToString(CultureInfo.InvariantCulture);
+                var headings = root.Element(App + "HeadingPairs")!.Element(Vt + "vector")!;
+                var counts = headings.Descendants(Vt + "i4").ToArray();
+                counts[0].SetValue(snapshot.Sheets.Length);
+                var names = counts.Length == 2 ? NamedTitles(snapshot).ToArray() : [];
+                if (counts.Length == 2)
+                {
+                    if (names.Length > 0) counts[1].SetValue(names.Length);
+                    else
+                    {
+                        headings.Elements().Skip(2).Remove();
+                        headings.SetAttributeValue("size", 2);
+                    }
+                }
                 var titles = root.Element(App + "TitlesOfParts")!.Element(Vt + "vector")!;
-                titles.SetAttributeValue("size", snapshot.Sheets.Length);
-                titles.ReplaceNodes(snapshot.Sheets.Select(s => new XElement(Vt + "lpstr", Encode(s.Name))));
+                titles.SetAttributeValue("size", snapshot.Sheets.Length + names.Length);
+                titles.ReplaceNodes(snapshot.Sheets.Select(s => s.Name).Concat(names).Select(name => new XElement(Vt + "lpstr", Encode(name))));
                 bytes = XmlBytes(new XDocument(root));
             }
             parts.Add(path, bytes);
@@ -167,7 +196,7 @@ internal static class XlsxMetadata
         XlsxStrict.PreserveVariant(snapshot, expected, cancellationToken);
         if (expected.Count == 0) return;
         var written = new XlsxPackage(bytes, new(cancellationToken));
-        var recognized = Read(written, snapshot.Sheets.Select(s => s.Name).ToArray());
+        var recognized = Read(written, snapshot);
         if (recognized.Count != expected.Count) throw new InvalidDataException("保存后文档属性关系或结构校验不一致。");
         foreach (var (path, content) in expected)
             if (!written.Parts.TryGetValue(path, out var saved) || !content.SequenceEqual(saved))

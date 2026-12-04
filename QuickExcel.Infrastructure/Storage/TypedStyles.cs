@@ -87,8 +87,13 @@ internal static class TypedStyles
                 package.Shape(pattern, "fgColor bgColor", "patternType", path);
                 if ((string?)pattern.Attribute("patternType") is not (null or "none" or "gray125" or "solid"))
                     package.Loss($"{path}: 非实色填充未建模", "styles/patternFill", path, range: "cellXfs[" + result.Count + "]");
-                if (pattern.Element(Main + "bgColor") is { } bg && (string?)bg.Attribute("indexed") != "64")
-                    package.Loss($"{path}: 填充背景色未建模", "styles/backgroundColor", path, range: "cellXfs[" + result.Count + "]");
+                foreach (var bg in pattern.Elements(Main + "bgColor"))
+                {
+                    // Solid fills display only fgColor. Keep validating the unused color in the source style.
+                    _ = colors.Read(bg, package, path);
+                    if ((string?)pattern.Attribute("patternType") != "solid" && (string?)bg.Attribute("indexed") != "64")
+                        package.Loss($"{path}: 填充背景色未建模", "styles/backgroundColor", path, range: "cellXfs[" + result.Count + "]");
+                }
             }
             var alignment = xf.Element(Main + "alignment");
             if (alignment is not null) package.Shape(alignment, "", "horizontal vertical wrapText indent shrinkToFit textRotation", path);

@@ -78,7 +78,7 @@ internal static partial class XlsxThreadedComments
                 if (comment.Attribute("shapeId") is { } shape && !uint.TryParse(shape.Value, out _)) throw new InvalidDataException("线程评论旧版形状标识无效。");
             }
             if (matches.Count != roots.Count) return Unsupported("缺少完整旧版显示副本。");
-            package.ThreadedFallbackParts.Add(legacy); fallback = package.BinaryPart(legacy);
+            fallback = package.BinaryPart(legacy);
         }
         if (package.PreservedAttachments.Count + roots.Count > 4096) throw new InvalidDataException("工作簿线程评论锚点超过 4096。");
         package.PreservedAttachments.AddRange(roots.Keys.Select(p => new PreservedCellAttachment(ExtendedObjectSafety.ThreadedComments, sheetName, p)));

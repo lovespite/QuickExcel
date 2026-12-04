@@ -19,7 +19,6 @@ internal sealed class XlsxPackage
     private Dictionary<(string Part, string Range), CompatibilityDiagnostic[]> _sharedDiagnostics = [];
     private readonly List<CompatibilityDiagnostic> _notices = [];
     public List<PreservedCellAttachment> PreservedAttachments { get; } = [];
-    public HashSet<string> ThreadedFallbackParts { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, byte[]> Parts { get; }
     public bool IsStrict { get; private set; }
     public FileReadBudget Budget { get; }

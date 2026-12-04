@@ -112,7 +112,19 @@ public sealed class WorksheetAutoFilter
     }
     public CellRectangle Range { get; }
     public ImmutableDictionary<int, AutoFilterColumn> Columns { get; }
+    // Excel can keep the last nonblank filter result after the source column was cleared.
+    // A new filter (including an explicit reapplication) resumes normal evaluation.
+    public ImmutableHashSet<int>? SavedFilteredRows { get; private init; }
+    public bool IsNonblankFilter => Columns.Count == 1 && Columns.Values.Single() is
+        { First: { Comparison: AutoFilterComparison.NotEqual, Operand: " " }, Second: null };
+    public WorksheetAutoFilter WithSavedFilteredRows(ImmutableHashSet<int> rows)
+    {
+        if (!IsNonblankFilter || rows.Any(row => row <= Range.Top || row > Range.Bottom))
+            throw new ArgumentException(MessageText.Get("筛选区域无效。"));
+        return new(Range, Columns) { SavedFilteredRows = rows };
+    }
     public bool ContentEquals(WorksheetAutoFilter other) => Range == other.Range && Columns.Count == other.Columns.Count &&
+        (SavedFilteredRows is null ? other.SavedFilteredRows is null : other.SavedFilteredRows is { } rows && SavedFilteredRows.SetEquals(rows)) &&
         Columns.All(p => other.Columns.TryGetValue(p.Key, out var value) && p.Value.ContentEquals(value));
 }
 
@@ -153,6 +165,7 @@ public sealed record WorksheetData(WorksheetAutoFilter? Filter = null, Worksheet
     public bool CommentFallback { get; init; }
     public WorksheetProtection? Protection { get; init; }
     public double? DefaultColumnWidth { get; init; }
+    public bool CustomDefaultRowHeight { get; init; }
     public double? DefaultRowDescent { get; init; }
     public WorksheetPhoneticProperties? PhoneticProperties { get; init; }
     public ImmutableArray<WorksheetIgnoredError> IgnoredErrors { get; init; } = [];
@@ -164,8 +177,9 @@ public sealed record WorksheetData(WorksheetAutoFilter? Filter = null, Worksheet
     public ImmutableArray<WorksheetValidation> Validations { get; init; } = [];
     public ImmutableArray<ConditionalFormatRule> ConditionalFormats { get; init; } = [];
     public IEnumerable<WorksheetAutoFilter> AllFilters => (Filter is null ? Enumerable.Empty<WorksheetAutoFilter>() : [Filter]).Concat(Tables.Select(t => t.Filter).OfType<WorksheetAutoFilter>());
-    public bool IsEmpty => RangeStyles.IsEmpty && ExcelColumnBands.IsEmpty && ThreadComments.IsEmpty && Filter is null && Sort is null && Tables.IsEmpty && Validations.IsEmpty && ConditionalFormats.IsEmpty && Outline is null && Protection is null && Charts.IsEmpty && Pivots.IsEmpty && DefaultColumnWidth is null && DefaultRowDescent is null && PhoneticProperties is null && IgnoredErrors.IsEmpty;
+    public bool IsEmpty => RangeStyles.IsEmpty && ExcelColumnBands.IsEmpty && ThreadComments.IsEmpty && Filter is null && Sort is null && Tables.IsEmpty && Validations.IsEmpty && ConditionalFormats.IsEmpty && Outline is null && Protection is null && Charts.IsEmpty && Pivots.IsEmpty && DefaultColumnWidth is null && !CustomDefaultRowHeight && DefaultRowDescent is null && PhoneticProperties is null && IgnoredErrors.IsEmpty;
     public bool ContentEquals(WorksheetData other, bool equivalentFormulas = false) => RangeStyles.SequenceEqual(other.RangeStyles) && ExcelColumnBands.SequenceEqual(other.ExcelColumnBands) &&
+        CustomDefaultRowHeight == other.CustomDefaultRowHeight &&
         (Filter is null ? other.Filter is null : other.Filter is not null && Filter.ContentEquals(other.Filter)) &&
         ThreadComments.SequenceEqual(other.ThreadComments) && CommentFallback == other.CommentFallback && DefaultColumnWidth == other.DefaultColumnWidth && DefaultRowDescent == other.DefaultRowDescent && PhoneticProperties == other.PhoneticProperties && IgnoredErrors.SequenceEqual(other.IgnoredErrors) && ImplicitColumnWidth == other.ImplicitColumnWidth && Charts.Length == other.Charts.Length && Charts.Zip(other.Charts).All(p => p.First.ContentEquals(p.Second)) && Protection == other.Protection && Outline == other.Outline && (Sort is null ? other.Sort is null : other.Sort is not null && Sort.ContentEquals(other.Sort)) &&
         Tables.Length == other.Tables.Length && Tables.Zip(other.Tables).All(p => p.First.ContentEquals(p.Second, equivalentFormulas)) &&

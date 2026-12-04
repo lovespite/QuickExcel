@@ -236,6 +236,68 @@ public sealed class PersistentFilteringTests : IDisposable
         Assert.True(saved.Sheets[0].Data.ContentEquals(session.Snapshot.Sheets[0].Data));
     }
 
+    [Theory]
+    [InlineData(".xlsx")]
+    [InlineData(".xlsq")]
+    public void ClearedNonblankColumnRetainsExcelVisibilityAndHeaderInclusiveSortUntilReapplied(string extension)
+    {
+        var path = FilePath("source.xlsx");
+        _storage.Save(path, Fixture());
+        EditPart(path, root =>
+        {
+            var properties = root.Element(Ns + "sheetPr");
+            if (properties is null) root.AddFirst(properties = new(Ns + "sheetPr"));
+            properties.SetAttributeValue("filterMode", 1);
+            root.Descendants(Ns + "c").Where(c => (string?)c.Attribute("r") is "A2" or "A3" or "A4" or "A5").Remove();
+            root.Element(Ns + "sheetData")!.AddAfterSelf(XElement.Parse($"""
+                <autoFilter xmlns="{Ns}" ref="A1:B5">
+                  <filterColumn colId="0"><customFilters><customFilter operator="notEqual" val=" "/></customFilters></filterColumn>
+                  <sortState ref="A2:B5"><sortCondition ref="B1:B5"/></sortState>
+                </autoFilter>
+                """));
+        });
+        using var document = new WorkbookDocument(_storage.Open(path), Services);
+        Assert.Empty(document.Snapshot.FileState!.CompatibilityIssues);
+        var data = document.Snapshot.Sheets[0].Data;
+        Assert.Equal(1, Assert.Single(data.Sort!.Keys).Column);
+        Assert.Equal(new[] { 2, 3 }, data.Filter!.SavedFilteredRows!.Order());
+        Assert.Equal(2, QuickExcel.Presentation.PersistentFiltering.Candidates(document.Snapshot, document.Snapshot.Sheets[0], 1).Count);
+        document.SetCell(0, 2, 0, "now populated");
+        document.SetCell(0, 0, 2, "=SUBTOTAL(9,B2:B5)");
+        document.Calculate();
+        Assert.Equal(70, document.Snapshot.Sheets[0].GetCell(0, 2)!.Value.NumberValue);
+        var output = FilePath("edited" + extension);
+        _storage.Save(output, document.Snapshot);
+        using var opened = new DocumentSession(_storage.Open(output));
+        Assert.Empty(opened.Snapshot.FileState!.CompatibilityIssues);
+        var sheet = opened.Snapshot.Sheets[0];
+        Assert.True(data.ContentEquals(sheet.Data));
+        opened.Execute(new ShiftAxisCommand(sheet.Id, SheetAxis.Row, 2, 1));
+        Assert.Equal(new[] { 3, 4 }, WorksheetFilterEngine.Evaluate(opened.Snapshot, sheet.Id).Order());
+        opened.Undo();
+        opened.Execute(new SetAutoFilterCommand(sheet.Id, new(data.Filter.Range, data.Filter.Columns)));
+        Assert.Equal(new[] { 1, 3, 4 }, WorksheetFilterEngine.Evaluate(opened.Snapshot, sheet.Id).Order());
+        opened.Undo();
+        Assert.Equal(new[] { 2, 3 }, WorksheetFilterEngine.Evaluate(opened.Snapshot, sheet.Id).Order());
+
+        if (extension == ".xlsx")
+        {
+            EditPart(output, root => root.Descendants(XName.Get("rows", "urn:quickexcel:filter-rows:v2")).Single().SetAttributeValue("saved", "3"));
+            Assert.Contains(_storage.Open(output).FileState!.CompatibilityDiagnostics, d => d.Feature == "worksheet/autoFilter-stale");
+        }
+
+        // A partially populated key and a short sort key remain ambiguous.
+        EditPart(path, root =>
+        {
+            root.Descendants(Ns + "row").Single(r => (string?)r.Attribute("r") == "2")
+                .AddFirst(new XElement(Ns + "c", new XAttribute("r", "A2"), new XElement(Ns + "v", 1)));
+            root.Descendants(Ns + "sortCondition").Single().SetAttributeValue("ref", "B1:B4");
+        });
+        var guarded = _storage.Open(path);
+        Assert.Contains(guarded.FileState!.CompatibilityDiagnostics, d => d.Feature == "worksheet/autoFilter-stale");
+        Assert.Contains(guarded.FileState.CompatibilityDiagnostics, d => d.Feature == "worksheet/sortState");
+    }
+
     [Fact]
     public void SortStateIncludesNoOpSortAndFollowsAxesCopyRenameAndUndo()
     {

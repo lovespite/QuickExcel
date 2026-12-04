@@ -11,7 +11,7 @@ namespace QuickExcel.Storage;
 internal static partial class XlsxFiltering
 {
     private const string Extension = "urn:quickexcel:filter-rows:v1";
-    private static readonly XNamespace Quick = Extension;
+    private const string SavedRowsExtension = "urn:quickexcel:filter-rows:v2";
     private static readonly string[] Operators = ["equal", "notEqual", "lessThan", "lessThanOrEqual", "greaterThan", "greaterThanOrEqual"];
     private static void Shape(XElement element, string children, string attributes)
     {
@@ -117,7 +117,7 @@ internal static partial class XlsxFiltering
         if (sorts.Length > 1) throw new NotSupportedException("同一工作表有多个排序状态。");
         if (sorts.Length == 1)
         {
-            try { sort = ReadSort(package, workbook, sorts[0]); }
+            try { sort = ReadSort(package, workbook, sorts[0], filter); }
             catch (NotSupportedException ex) { package.Loss(ex.Message + " 原排序状态随原包保留。", "worksheet/sortState", path, sorts[0]); }
         }
         return new(filter, sort);
@@ -143,7 +143,7 @@ internal static partial class XlsxFiltering
         return result;
     }
 
-    private static WorksheetSortState ReadSort(XlsxPackage package, string workbook, XElement root)
+    private static WorksheetSortState ReadSort(XlsxPackage package, string workbook, XElement root, WorksheetAutoFilter? filter)
     {
         Shape(root, "sortCondition", "ref columnSort caseSensitive sortMethod");
         if (Bool((string?)root.Attribute("columnSort"))) throw new NotSupportedException("从左到右的列排序尚未实现。");
@@ -152,6 +152,11 @@ internal static partial class XlsxFiltering
         {
             Shape(item, "", "ref descending sortBy customList dxfId");
             var keyRange = CellRectangle.Parse(Attr(item, "ref"));
+            // Excel sometimes includes the AutoFilter header in the key but excludes it
+            // from sortState. Only normalize when the sort covers exactly the filter body.
+            if (filter is not null && keyRange.Top == filter.Range.Top &&
+                range == filter.Range with { Top = filter.Range.Top + 1 })
+                keyRange = keyRange with { Top = range.Top };
             if (keyRange.Left != keyRange.Right || keyRange.Left < range.Left || keyRange.Right > range.Right || keyRange.Top != range.Top || keyRange.Bottom != range.Bottom)
                 throw new NotSupportedException("排序键不是完整数据列。");
             var basis = (string?)item.Attribute("sortBy") switch { null or "value" => SortBasis.Value, "cellColor" => SortBasis.FillColor, "fontColor" => SortBasis.FontColor, _ => throw new NotSupportedException("图标排序尚未实现。") };
@@ -174,7 +179,7 @@ internal static partial class XlsxFiltering
         catch (ArgumentException ex) { throw new NotSupportedException("排序状态包含当前不能重新应用的键：" + ex.Message, ex); }
     }
 
-    internal static bool IsWorksheetExtension(string? uri) => uri is Extension or CalendarExtension;
+    internal static bool IsWorksheetExtension(string? uri) => uri is Extension or SavedRowsExtension or CalendarExtension;
 
     private static ImmutableHashSet<int> Rows(string? text)
     {
@@ -191,17 +196,28 @@ internal static partial class XlsxFiltering
 
     public static WorksheetSnapshot ReadHidden(XlsxPackage package, string path, XElement xml, WorksheetSnapshot sheet, IReadOnlyList<StyleDefinition> styles, ExcelDateSystem system)
     {
-        var extensions = xml.Elements(Main + "extLst").Elements(Main + "ext").Where(e => (string?)e.Attribute("uri") == Extension).ToArray();
+        var extensions = xml.Elements(Main + "extLst").Elements(Main + "ext").Where(e => (string?)e.Attribute("uri") is Extension or SavedRowsExtension).ToArray();
         XElement? metadata = null;
         if (extensions.Length > 0)
         {
-            if (extensions.Length != 1 || extensions[0].Elements().Count() != 1 || extensions[0].Elements().Single().Name != Quick + "rows") throw new InvalidDataException("筛选行扩展无效。");
+            var uri = Attr(extensions[0], "uri");
+            if (extensions.Length != 1 || extensions[0].Elements().Count() != 1 || extensions[0].Elements().Single().Name != XName.Get("rows", uri)) throw new InvalidDataException("筛选行扩展无效。");
             metadata = extensions[0].Elements().Single();
             if (extensions[0].Attributes().Any(a => !a.IsNamespaceDeclaration && a.Name != "uri") || metadata.HasElements ||
-                metadata.Attributes().Any(a => !a.IsNamespaceDeclaration && (a.Name.NamespaceName.Length != 0 || a.Name.LocalName is not ("filtered" or "manual" or "generated"))))
+                metadata.Attributes().Any(a => !a.IsNamespaceDeclaration && (a.Name.NamespaceName.Length != 0 ||
+                    !(a.Name.LocalName is "filtered" or "manual" or "generated" || uri == SavedRowsExtension && a.Name.LocalName is "saved" or "range" or "column"))))
                 throw new InvalidDataException("筛选行扩展字段无效。");
         }
         sheet = RestoreCalendar(package, path, xml, sheet, system, out var savedDay);
+        if (metadata?.Name.NamespaceName == SavedRowsExtension)
+        {
+            var saved = Rows(metadata.Attribute("saved")?.Value ?? throw new InvalidDataException("筛选行扩展字段缺失。"));
+            if (sheet.Data.Filter is not { IsNonblankFilter: true } filter || Attr(metadata, "range") != filter.Range.ToString() ||
+                Int(Attr(metadata, "column"), WorkbookLimits.MaxColumns - 1) != filter.Columns.Keys.Single() ||
+                saved.Any(r => r <= filter.Range.Top || r > filter.Range.Bottom))
+                package.Loss("保存的筛选行与来源条件不一致，保留原包。", "worksheet/autoFilter-stale", path);
+            else sheet = sheet.WithData(sheet.Data with { Filter = filter.WithSavedFilteredRows(saved) });
+        }
         if (!sheet.Data.AllFilters.Any()) return sheet;
         WorksheetSnapshot WithoutFilters() => sheet.WithData(sheet.Data with { Filter = null, Tables = sheet.Data.Tables.Select(t => t.WithFilter(null)).ToImmutableArray() });
         if (WorksheetOutline.HasGroups(sheet) && sheet.Data.AllFilters.Any(f => f.Columns.Count > 0))
@@ -218,9 +234,31 @@ internal static partial class XlsxFiltering
             return WithoutFilters();
         }
         var recorded = Rows((string?)metadata?.Attribute("filtered")); var manual = Rows((string?)metadata?.Attribute("manual")); var generated = Rows((string?)metadata?.Attribute("generated"));
+        // A cleared column can still have Excel's nonblank rule and its last applied
+        // visibility. There is no per-row origin marker in Excel; as with matching
+        // filters, treat hidden rows failing the predicate as filtered.
+        if (metadata is null && sheet.Data.Filter is { IsNonblankFilter: true } nonblank &&
+            Bool((string?)xml.Element(Main + "sheetPr")?.Attribute("filterMode")) && sheet.Data.Tables.IsEmpty &&
+            filtered.Count == nonblank.Range.Rows - 1)
+        {
+            var saved = filtered.Where(r => sheet.Rows.GetValueOrDefault(r)?.Hidden == true).ToImmutableHashSet();
+            var column = nonblank.Columns.Keys.Single();
+            if (saved.Count > 0 && saved.Count < filtered.Count && filtered.All(r => sheet.GetCell(r, column) is null or
+                { Content.Kind: CellContentKind.Literal, Value.Kind: CellValueKind.Blank, SpillOwner: null }))
+            {
+                sheet = sheet.WithData(sheet.Data with { Filter = nonblank.WithSavedFilteredRows(saved) });
+                filtered = saved;
+            }
+        }
         var trusted = metadata is not null && recorded.SetEquals(filtered) && filtered.All(r => sheet.Rows.GetValueOrDefault(r)?.Hidden == true) &&
             generated.IsSubsetOf(filtered) && !generated.Overlaps(manual) &&
             generated.All(r => sheet.Rows.TryGetValue(r, out var row) && row with { Hidden = false } == new RowMetadata());
+        if (metadata?.Name.NamespaceName == SavedRowsExtension && (!trusted ||
+            !filtered.Union(manual).SetEquals(sheet.Rows.Where(p => p.Value.Hidden).Select(p => p.Key))))
+        {
+            package.Loss("保存的筛选行与来源行状态不一致，保留原包。", "worksheet/autoFilter-stale", path);
+            return WithoutFilters();
+        }
         var rows = sheet.Rows.ToBuilder();
         foreach (var row in filtered)
         {
@@ -313,9 +351,14 @@ internal static partial class XlsxFiltering
     {
         if (!sheet.Data.AllFilters.Any()) return null;
         string EncodeRows(IEnumerable<int> rows) => string.Join(',', rows.Order().Select(r => r + 1));
-        return new XElement(Main + "extLst", new XElement(Main + "ext", new XAttribute("uri", Extension), new XElement(Quick + "rows",
+        var filter = sheet.Data.Filter;
+        var uri = filter?.SavedFilteredRows is null ? Extension : SavedRowsExtension;
+        var metadata = new XElement(XName.Get("rows", uri),
             new XAttribute("filtered", EncodeRows(filtered)), new XAttribute("manual", EncodeRows(sheet.Rows.Where(p => p.Value.Hidden).Select(p => p.Key))),
-            new XAttribute("generated", EncodeRows(filtered.Except(sheet.Rows.Keys))))));
+            new XAttribute("generated", EncodeRows(filtered.Except(sheet.Rows.Keys))));
+        if (filter?.SavedFilteredRows is { } saved)
+            metadata.Add(new XAttribute("range", filter.Range), new XAttribute("column", filter.Columns.Keys.Single()), new XAttribute("saved", EncodeRows(saved)));
+        return new XElement(Main + "extLst", new XElement(Main + "ext", new XAttribute("uri", uri), metadata));
     }
 
     public static XElement? WriteName(WorksheetSnapshot sheet, int index) => sheet.Data.Filter is not { } filter ? null : new(Main + "definedName",

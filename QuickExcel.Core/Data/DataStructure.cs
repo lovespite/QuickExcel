@@ -23,6 +23,8 @@ internal static class DataStructure
                 throw new NotSupportedException(MessageText.Get("操作会删除或移动筛选表头，请先清除筛选；操作未应用。"));
             filter = new(filterRange, oldFilter.Columns.Select(p => new KeyValuePair<int?, AutoFilterColumn>(axis == SheetAxis.Column ? position(p.Key) : p.Key, p.Value))
                 .Where(p => p.Key.HasValue).Select(p => new KeyValuePair<int, AutoFilterColumn>(p.Key!.Value, p.Value)));
+            if (oldFilter.SavedFilteredRows is { } saved && filter.IsNonblankFilter)
+                filter = filter.WithSavedFilteredRows(axis == SheetAxis.Column ? saved : saved.Select(position).OfType<int>().ToImmutableHashSet());
         }
         if (data.Sort is { } oldSort && Range(oldSort.Range) is { } sortRange)
         {

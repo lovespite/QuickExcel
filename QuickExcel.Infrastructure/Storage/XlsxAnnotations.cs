@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Xml.Linq;
 using QuickExcel.Domain;
 using static QuickExcel.Storage.PackageIO;
@@ -42,9 +43,7 @@ internal static class XlsxAnnotations
         {
             package.RequireType(comments, CommentsType); var root = package.XmlPart(comments).Root!;
             if (root.Name != Main + "comments") throw new InvalidDataException("批注部件无效。");
-            var rootShape = new XElement(root);
-            if (package.ThreadedFallbackParts.Contains(comments)) rootShape.Attribute(XName.Get("Ignorable", "http://schemas.openxmlformats.org/markup-compatibility/2006"))?.Remove();
-            package.Shape(rootShape, "authors commentList", "", comments);
+            package.Shape(root, "authors commentList", "", comments);
             if (root.Elements(Main + "authors").Count() != 1 || root.Elements(Main + "commentList").Count() != 1) throw new InvalidDataException("批注作者或列表定义无效。");
             package.Shape(root.Element(Main + "authors")!, "author", "", comments);
             foreach (var author in root.Element(Main + "authors")!.Elements(Main + "author")) package.Shape(author, "", "", comments);
@@ -55,17 +54,14 @@ internal static class XlsxAnnotations
             {
                 package.Budget.Parse(256);
                 if (notes.Count >= 65530) throw new InvalidDataException("批注数量过多。");
-                var commentShape = new XElement(comment);
-                if (package.ThreadedFallbackParts.Contains(comments))
-                {
-                    commentShape.Attribute("shapeId")?.Remove();
-                    commentShape.Attribute(XName.Get("uid", "http://schemas.microsoft.com/office/spreadsheetml/2014/revision"))?.Remove();
-                }
-                package.Shape(commentShape, "text", "ref authorId", comments);
+                uint? shapeId = uint.TryParse((string?)comment.Attribute("shapeId"), NumberStyles.None, CultureInfo.InvariantCulture, out var shape) ? shape : null;
+                Guid? revision = Guid.TryParse((string?)comment.Attribute(XlsxOfficeMetadata.Revision + "uid"), out var uid) ? uid : null;
+                package.Shape(comment, "text", shapeId.HasValue ? "ref authorId shapeId" : "ref authorId", comments);
                 var address = Position(Attr(comment, "ref")); var author = authors[Int(Attr(comment, "authorId"), authors.Length - 1)];
                 if (comment.Elements(Main + "text").Count() != 1 || comment.Element(Main + "text") is not { } text) throw new InvalidDataException("批注文本定义无效。");
                 var parsed = textReader.Read(text, comments);
-                if (!notes.TryAdd(address, new(author, parsed.Rich ?? new([new(parsed.Text)])))) throw new InvalidDataException("单元格批注重复。");
+                if (!notes.TryAdd(address, new(author, parsed.Rich ?? new([new(parsed.Text)])) { ShapeId = shapeId, RevisionId = revision }))
+                    throw new InvalidDataException("单元格批注重复。");
             }
         }
         if (sheet.Element(Main + "legacyDrawing") is { } legacy)
@@ -128,7 +124,16 @@ internal static class XlsxAnnotations
             var authors = annotations.Notes.Values.Select(n => n.Author).Distinct().ToArray();
             var comments = new XElement(Main + "comments", new XElement(Main + "authors", authors.Select(a => new XElement(Main + "author", Encode(a)))),
                 new XElement(Main + "commentList", annotations.Notes.OrderBy(p => p.Key.Row).ThenBy(p => p.Key.Column).Select(p =>
-                    new XElement(Main + "comment", new XAttribute("ref", Reference(p.Key)), new XAttribute("authorId", Array.IndexOf(authors, p.Value.Author)), XlsxCellText.Write(Main + "text", p.Value.Text)))));
+                    new XElement(Main + "comment", new XAttribute("ref", Reference(p.Key)), new XAttribute("authorId", Array.IndexOf(authors, p.Value.Author)),
+                        p.Value.ShapeId is { } shape ? new XAttribute("shapeId", shape) : null,
+                        p.Value.RevisionId is { } uid ? new XAttribute(XlsxOfficeMetadata.Revision + "uid", uid.ToString("B").ToUpperInvariant()) : null,
+                        XlsxCellText.Write(Main + "text", p.Value.Text)))));
+            if (annotations.Notes.Values.Any(n => n.RevisionId.HasValue))
+            {
+                comments.SetAttributeValue(XNamespace.Xmlns + "mc", XlsxOfficeMetadata.Mc);
+                comments.SetAttributeValue(XNamespace.Xmlns + "xr", XlsxOfficeMetadata.Revision);
+                comments.SetAttributeValue(XlsxOfficeMetadata.Mc + "Ignorable", "xr");
+            }
             AddPart($"xl/comments{index}.xml", CommentsType, XmlBytes(new XDocument(comments)));
             rels.Add(Relationship("comments", "comments", $"../comments{index}.xml"));
         }

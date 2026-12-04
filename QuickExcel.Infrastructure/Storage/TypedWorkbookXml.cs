@@ -261,7 +261,7 @@ internal static class TypedWorkbookXml
             var viewState = XlsxViews.ReadSheet(package, path, sheet);
             if (Bool((string?)view?.Attribute("tabSelected"))) selectedTabs++;
             var format = sheet.Element(Main + "sheetFormatPr");
-            if (format is not null) package.Shape(format, "", "defaultRowHeight defaultColWidth baseColWidth outlineLevelRow outlineLevelCol", path);
+            if (format is not null) package.Shape(format, "", "defaultRowHeight customHeight defaultColWidth baseColWidth outlineLevelRow outlineLevelCol", path);
             var defaultColumnWidth = OptionalDouble(format?.Attribute("defaultColWidth")) ?? 8.43;
             double? modeledDefaultWidth = defaultColumnWidth;
             // Canonicalize QuickExcel's historical wide first column and default width without allocating blank cells.
@@ -284,6 +284,7 @@ internal static class TypedWorkbookXml
             var dataState = XlsxFiltering.Read(package, workbookPart, path, sheet) with
             { DefaultColumnWidth = modeledDefaultWidth, ImplicitColumnWidth = format?.Attribute("defaultColWidth") is null, Charts = XlsxCharts.Read(package, workbookPart, path, sheet, imageGeometry), Protection = XlsxProtection.Read(package, path, sheet), Outline = XlsxOutline.Read(package, path, sheet), Tables = XlsxTables.Read(package, workbookPart, path, sheet, preservedFormulas, Decode(Attr(definition, "name"))),
                 Validations = XlsxValidation.Read(package, path, sheet), ConditionalFormats = XlsxConditionalFormatting.Read(package, workbookPart, path, sheet),
+                CustomDefaultRowHeight = Bool((string?)format?.Attribute("customHeight")),
                 DefaultRowDescent = XlsxOfficeMetadata.Descent(format), IgnoredErrors = XlsxOfficeMetadata.ReadIgnoredErrors(sheet),
                 ExcelColumnBands = [.. excelBands.OrderBy(b => b.First)], RangeStyles = rangeSheet?.Data.RangeStyles ?? [],
                 PhoneticProperties = XlsxOfficeMetadata.ReadPhonetic(package, workbookPart, path, sheet) };
@@ -396,7 +397,7 @@ internal static class TypedWorkbookXml
                 preservedFormulas.Add(new(cell.Content.FormulaText.Contains('[') ? PreservedFormulaKind.StructuredReference : PreservedFormulaKind.UnsupportedSyntax, part, sheet.Name, address, null, cell.Content.FormulaText));
             }
         }
-        XlsxMetadata.Inspect(package, sheets.Select(s => s.Name).ToArray());
+        XlsxMetadata.Inspect(package, snapshot);
         var validatedSheets = snapshot.Sheets.Select((s, i) =>
         {
             var accepted = s.Data.Validations.Where(v =>
@@ -599,6 +600,7 @@ internal static class TypedWorkbookXml
                     XlsxOutline.Write(sheet.Data.Outline), XlsxPrinting.WriteProperties(sheet.Printing)));
             root.Add(XlsxViews.WriteSheet(sheet, sheet.Id == snapshot.ActiveSheetId));
             root.Add(new XElement(Main + "sheetFormatPr", new XAttribute("defaultRowHeight", (sheet.DefaultRowHeight ?? 31) * 0.75), sheet.Data.ImplicitColumnWidth ? null : new XAttribute("defaultColWidth", sheet.Data.DefaultColumnWidth ?? WorkbookLimits.DefaultColumnWidth(1)),
+                sheet.Data.CustomDefaultRowHeight ? new XAttribute("customHeight", "1") : null,
                 sheet.Data.DefaultRowDescent is { } descent ? new XAttribute(XlsxOfficeMetadata.Ac + "dyDescent", descent) : null));
             var outputColumns = sheet.Columns;
             if (sheet.Data.DefaultColumnWidth is null && !outputColumns.ContainsKey(0)) outputColumns = outputColumns.Add(0, new(WorkbookLimits.DefaultColumnWidth(0)));

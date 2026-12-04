@@ -46,7 +46,11 @@ public sealed record CellHyperlink(string? Target, string? Location = null, stri
 {
     public Guid? RevisionId { get; init; }
 }
-public sealed record CellNote(string Author, RichCellText Text);
+public sealed record CellNote(string Author, RichCellText Text)
+{
+    public Guid? RevisionId { get; init; }
+    public uint? ShapeId { get; init; }
+}
 
 /// <summary>Imported cell attachments. VML is an opaque, validated note-only drawing with fixed coordinates.</summary>
 public sealed class WorksheetAnnotations

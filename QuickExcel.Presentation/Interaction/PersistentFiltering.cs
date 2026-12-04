@@ -61,7 +61,7 @@ public static class PersistentFiltering
     {
         var table = tableId is { } id ? sheet.Data.Tables.Single(t => t.Id == id) : null;
         var filter = (table is null ? sheet.Data.Filter : table.Filter) ?? throw new InvalidOperationException(UiText.Get("筛选区域已失效。"));
-        var remaining = new WorksheetAutoFilter(filter.Range, filter.Columns.Remove(column));
+        var remaining = filter.Columns.ContainsKey(column) ? new WorksheetAutoFilter(filter.Range, filter.Columns.Remove(column)) : filter;
         var other = sheet.WithData(table is null ? sheet.Data with { Filter = remaining } : sheet.Data with { Tables = sheet.Data.Tables.Replace(table, table.WithFilter(remaining)) });
         var hidden = WorksheetFilterEngine.Evaluate(other, snapshot.Styles, snapshot.DateSystem, snapshot.Revision);
         var selected = filter.Columns.GetValueOrDefault(column);

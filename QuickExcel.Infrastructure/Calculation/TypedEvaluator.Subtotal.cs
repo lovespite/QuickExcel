@@ -35,6 +35,11 @@ internal sealed partial class TypedEvaluator
         foreach (var filter in sheet.Data.AllFilters)
         {
             if (row <= filter.Range.Top || row > filter.Range.Bottom) continue;
+            if (filter.SavedFilteredRows is { } saved)
+            {
+                if (saved.Contains(row)) return _subtotalFiltered[(sheet.Id, row)] = true;
+                continue;
+            }
             foreach (var pair in filter.Columns)
             {
                 check(); var value = Read(sheet, row, pair.Key);

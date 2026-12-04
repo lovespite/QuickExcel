@@ -785,6 +785,7 @@ public sealed partial class DocumentSession : IDisposable
             })
             .Sum(s => 128L + 96L * s.Data.ExcelColumnBands.Length + 64L * s.Data.IgnoredErrors.Length + 2L * (s.Data.PhoneticProperties?.FontXml.Length ?? 0) + s.Data.ThreadComments.Sum(c => 256L + 2L * (c.Content.Length + c.Author.Length + (c.UserId?.Length ?? 0) + (c.ProviderId?.Length ?? 0))) + s.Data.Pivots.Sum(p => p.EstimatedBytes) + s.Data.Charts.Sum(c => c.EstimatedBytes) + s.Data.Validations.Sum(v => v.EstimatedBytes) + s.Data.ConditionalFormats.Sum(v => v.EstimatedBytes) + (s.Data.Filter?.Columns.Values.Sum(c => 256L + c.DateGroups.Length * 64L + (c.Values?.Sum(v => 32L + v.Length * 2L) ?? 0) +
                 ((c.First?.Operand.Length ?? 0) + (c.Second?.Operand.Length ?? 0)) * 2L) ?? 0) +
+                64L * (s.Data.Filter?.SavedFilteredRows?.Count ?? 0) +
                 (s.Data.Sort?.Keys.Sum(k => 128L + k.CustomOrder.Sum(v => 32L + v.Length * 2L)) ?? 0) +
                 s.Data.Tables.Sum(t => 1024L + t.Style.Elements.Length * 512L + t.Columns.Sum(c => 512L + 2L * (c.Name.Length + (c.CalculatedFormula?.Length ?? 0) + (c.TotalsFormula?.Length ?? 0) + (c.TotalsLabel?.Length ?? 0))) +
                     (t.Filter?.Columns.Values.Sum(c => 256L + c.DateGroups.Length * 64L + (c.Values?.Sum(v => 32L + v.Length * 2L) ?? 0) + ((c.First?.Operand.Length ?? 0) + (c.Second?.Operand.Length ?? 0)) * 2L) ?? 0) +

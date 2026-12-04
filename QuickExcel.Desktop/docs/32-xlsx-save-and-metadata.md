@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | Core properties | 标题、主题、作者、描述、标识、语言；关键字、修订、分类、状态、版本、上次作者；合法 XML 日期时间 | 与单元格/表结构无依赖，字节保留 |
 | Extended properties | Application、AppVersion、Company、Manager、Template、HyperlinkBase；DocSecurity 及 ScaleCrop/LinksUpToDate/SharedDoc/HyperlinksChanged 标量 | 静态属性保留；标志不表示已经实现对应协作或安全功能 |
-| HeadingPairs / TitlesOfParts | 单一 `Worksheets` 或 `工作表` 分组，计数、类型和标题必须与源工作表完全一致 | 改名、增删、重排后更新计数和标题；其他分组/语言保持诊断，不能只按碰巧相同的字符串推断 |
+| HeadingPairs / TitlesOfParts | 首组为 `Worksheets` 或 `工作表`，标题与源工作表顺序一致。可附带 `Named Ranges` 或 `命名范围` 组，逐项核对已建模的名称、打印区域和打印标题，排除隐藏的筛选名称 | 索引有效时按字节保留。改名、增删或重排使索引失效时更新计数和标题。未知分组、类型或无法核对的标题仍触发诊断 |
 | Custom properties | 无链接属性，唯一 name/pid，标准 fmtid；字符串、布尔、int/i4/i8、有限 r8、合法 date/filetime | 字节保留，文本编号不转数字；链接、blob、复杂类型和未知字段不复制 |
 | 已建模配置 | 日期系统、网格线、默认行高、行列尺寸/隐藏、标签色、普通名称；此前样式/主题子集 | 由当前模型及 XC-0102 的关联规则重建/保留 |
 

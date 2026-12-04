@@ -19,6 +19,7 @@ public static class SubtotalFunctions
             var sheet = book.Sheets.Single(s => s.Name.Equals(reference.Sheet, StringComparison.OrdinalIgnoreCase));
             foreach (var filter in sheet.Data.AllFilters)
             {
+                if (filter.SavedFilteredRows is not null) continue;
                 var first = Math.Max(reference.Row, filter.Range.Top + 1); var last = Math.Min(reference.EndRow, filter.Range.Bottom);
                 if (first > last) continue;
                 foreach (var (column, rule) in filter.Columns)

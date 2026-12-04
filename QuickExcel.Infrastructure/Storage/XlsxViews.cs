@@ -104,9 +104,9 @@ internal static class XlsxViews
         var active = sheets.FirstOrDefault(s => s.Visibility == SheetVisibility.Visible)?.Id ?? throw new InvalidDataException("工作簿没有可见工作表。");
         if (view is null) return (active, new());
         package.Shape(view, "", "activeTab xWindow yWindow windowWidth windowHeight firstSheet tabRatio visibility minimized showHorizontalScroll showVerticalScroll showSheetTabs autoFilterDateGrouping", path);
-        foreach (var attribute in view.Attributes().Where(a => a.Name.LocalName is "firstSheet" or "tabRatio" or "visibility" or "minimized" or "showHorizontalScroll" or "showVerticalScroll" or "showSheetTabs" or "autoFilterDateGrouping"))
+        foreach (var attribute in view.Attributes().Where(a => a.Name.LocalName is "firstSheet" or "visibility" or "minimized" or "showHorizontalScroll" or "showVerticalScroll" or "showSheetTabs" or "autoFilterDateGrouping"))
         {
-            var normal = attribute.Name.LocalName switch { "firstSheet" => "0", "tabRatio" => "600", "visibility" => "visible", "minimized" => "0", _ => "1" };
+            var normal = attribute.Name.LocalName switch { "firstSheet" => "0", "visibility" => "visible", "minimized" => "0", _ => "1" };
             var value = attribute.Value is "true" ? "1" : attribute.Value is "false" ? "0" : attribute.Value;
             if (value != normal) package.Loss(path + ": 非默认窗口选项尚未建模：" + attribute.Name.LocalName, "workbookView/@" + attribute.Name.LocalName, path);
         }
@@ -118,7 +118,7 @@ internal static class XlsxViews
         }
         int? Signed(string name) => view.Attribute(name) is { } attr ? int.Parse(attr.Value, CultureInfo.InvariantCulture) : null;
         uint? Size(string name) => view.Attribute(name) is { } attr ? uint.Parse(attr.Value, CultureInfo.InvariantCulture) : null;
-        return (active, new(Signed("xWindow"), Signed("yWindow"), Size("windowWidth"), Size("windowHeight")));
+        return (active, new(Signed("xWindow"), Signed("yWindow"), Size("windowWidth"), Size("windowHeight")) { TabRatio = Size("tabRatio") ?? 600 });
     }
 
     public static XElement WriteSheet(WorksheetSnapshot sheet, bool active)
@@ -141,6 +141,7 @@ internal static class XlsxViews
     {
         var window = snapshot.Window;
         return new(Main + "bookViews", new XElement(Main + "workbookView", new XAttribute("activeTab", snapshot.Sheets.IndexOf(snapshot.GetSheet(snapshot.ActiveSheetId))),
+            window.TabRatio == 600 ? null : new XAttribute("tabRatio", window.TabRatio),
             window.X is { } x ? new XAttribute("xWindow", x) : null, window.Y is { } y ? new XAttribute("yWindow", y) : null,
             window.Width is { } w ? new XAttribute("windowWidth", w) : null, window.Height is { } h ? new XAttribute("windowHeight", h) : null));
     }

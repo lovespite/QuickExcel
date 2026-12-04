@@ -10,10 +10,13 @@ public sealed class SetNoteCommand(SheetId sheetId, CellPosition position, CellN
     internal override CommandDraft Prepare(WorkbookSnapshot snapshot)
     {
         var sheet = snapshot.GetSheet(sheetId); var old = sheet.Annotations;
-        if (old.Notes.GetValueOrDefault(position) == note) return new(snapshot, [], false);
-        if (old.Notes.GetValueOrDefault(position)?.Text.Runs.Any(r => r.Font is not null) == true && note is not null && !flattenRichText)
+        var existing = old.Notes.GetValueOrDefault(position);
+        // Editing the text retains the identity of the note and its existing VML shape.
+        var updated = existing is not null && note is not null ? existing with { Author = note.Author, Text = note.Text } : note;
+        if (existing == updated) return new(snapshot, [], false);
+        if (existing?.Text.Runs.Any(r => r.Font is not null) == true && updated is not null && !flattenRichText)
             throw new InvalidOperationException("此批注包含分段格式；请明确选择转换为普通文本后再替换。");
-        var notes = note is null ? old.Notes.Remove(position) : old.Notes.SetItem(position, note);
+        var notes = updated is null ? old.Notes.Remove(position) : old.Notes.SetItem(position, updated);
         var drawing = old.NoteDrawing.ToArray();
         if (!old.Notes.Keys.ToHashSet().SetEquals(notes.Keys)) drawing = NoteDrawing.Reconcile(drawing, notes.Keys);
         var annotations = new WorksheetAnnotations(old.Links, notes, drawing);

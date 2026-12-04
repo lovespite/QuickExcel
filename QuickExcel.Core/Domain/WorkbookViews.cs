@@ -71,4 +71,7 @@ public sealed record WorksheetView
 }
 
 /// <summary>One workbook window; coordinates are persisted Office twips, not desktop window positioning commands.</summary>
-public sealed record WorkbookWindow(int? X = null, int? Y = null, uint? Width = null, uint? Height = null);
+public sealed record WorkbookWindow(int? X = null, int? Y = null, uint? Width = null, uint? Height = null)
+{
+    public uint TabRatio { get; init; } = 600;
+}

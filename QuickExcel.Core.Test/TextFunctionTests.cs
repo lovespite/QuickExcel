@@ -104,6 +104,39 @@ public sealed class TextFunctionTests : IDisposable
         Assert.Throws<InvalidDataException>(() => _storage.Open(path));
     }
 
+    [Theory]
+    [InlineData("ExcelA1", true)]
+    [InlineData("ExcelR1C1", false)]
+    public void LibreOfficeStringReferencesRequireExcelA1Syntax(string syntax, bool compatible)
+    {
+        const string part = "xl/workbook.xml";
+        var path = PathFor("references.xlsx");
+        using var original = new DocumentSession(Book(Sheet("S", (0, 0, T("before")), (0, 1, F("=INDIRECT(\"A1\")")))));
+        ScalarFormulaFixture.Calculate(original, new WorkbookCalculator(new NoScripts()));
+        _storage.Save(path, original.Snapshot);
+        var workbook = XElement.Parse(Encoding.UTF8.GetString(Part(path, part)));
+        XNamespace lo = "http://schemas.libreoffice.org/";
+        var extension = new XElement(Main + "ext", new XAttribute("uri", "{7626C862-2A13-11E5-B345-FEFF819CDC9F}"),
+            new XElement(lo + "extCalcPr", new XAttribute("stringRefSyntax", syntax)));
+        if (workbook.Element(Main + "extLst") is not { } list) workbook.Add(list = new XElement(Main + "extLst"));
+        list.Add(extension);
+        WritePart(path, part, Encoding.UTF8.GetBytes(workbook.ToString()));
+
+        using var session = new DocumentSession(_storage.Open(path));
+        if (!compatible)
+        {
+            Assert.Contains(session.Snapshot.FileState!.CompatibilityIssues, issue => issue.Contains("extLst"));
+            return;
+        }
+        Assert.Empty(session.Snapshot.FileState!.CompatibilityIssues);
+        session.Execute(new SetCellsCommand([new(new(session.Snapshot.Sheets[0].Id, 0, 0), T("after").Content)]));
+        ScalarFormulaFixture.Calculate(session, new WorkbookCalculator(new NoScripts()));
+        _storage.Save(path, session.Snapshot);
+        var saved = XElement.Parse(Encoding.UTF8.GetString(Part(path, part)));
+        Assert.Equal("ExcelA1", (string?)saved.Descendants(lo + "extCalcPr").Single().Attribute("stringRefSyntax"));
+        Assert.Equal("after", _storage.Open(path).Sheets[0].GetCell(0, 1)!.Value.TextValue);
+    }
+
     [Fact]
     public void FutureCompatibilityVersionRetainsOriginalPackageAndBlocksFormulaChanges()
     {

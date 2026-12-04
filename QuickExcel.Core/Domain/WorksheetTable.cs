@@ -56,6 +56,8 @@ public sealed class WorksheetTable
             foreach (var text in new[] { column.TotalsLabel, column.CalculatedFormula, column.TotalsFormula }.OfType<string>()) WorkbookLimits.ValidateText(text);
             foreach (var format in new[] { column.DataStyle, column.HeaderStyle, column.TotalsStyle }.OfType<TableStyleElement>()) format.Validate();
         }
+        if (filter?.SavedFilteredRows is not null)
+            throw new ArgumentException(MessageText.Get("请先重新应用工作表筛选，再转换为表筛选。"));
         if (filter is not null && (!headerRow || filter.Range != range with { Bottom = range.Bottom - (totalsRow ? 1 : 0) }))
             throw new ArgumentException(MessageText.Get("表筛选必须覆盖表头和数据区，不含汇总行。"));
         if (sort is not null && (!range.Contains(sort.Range.Top, sort.Range.Left) || !range.Contains(sort.Range.Bottom, sort.Range.Right) ||

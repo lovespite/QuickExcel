@@ -82,6 +82,92 @@ public sealed class XlsxSaveTests : IDisposable
     }
 
     [Fact]
+    public void ExcelDisplaySettingsAndSolidFillSurviveEditing()
+    {
+        var path = Source(false);
+        Edit(path, "xl/workbook.xml", doc =>
+        {
+            doc!.Descendants(Main + "workbookView").Single().SetAttributeValue("tabRatio", 500);
+            return doc;
+        });
+        Edit(path, "xl/worksheets/sheet1.xml", doc =>
+        {
+            doc!.Root!.Element(Main + "sheetFormatPr")!.SetAttributeValue("customHeight", 1);
+            return doc;
+        });
+        Edit(path, "xl/styles.xml", doc =>
+        {
+            var fills = doc!.Root!.Element(Main + "fills")!;
+            var id = fills.Elements().Count();
+            fills.Add(new XElement(Main + "fill", new XElement(Main + "patternFill", new XAttribute("patternType", "solid"),
+                new XElement(Main + "fgColor", new XAttribute("rgb", "FF17365D")),
+                new XElement(Main + "bgColor", new XAttribute("rgb", "FF1F4E78")))));
+            fills.SetAttributeValue("count", id + 1);
+            doc.Root.Element(Main + "cellXfs")!.Elements().First().SetAttributeValue("fillId", id);
+            return doc;
+        });
+        var model = _storage.Open(path);
+        Assert.Empty(model.FileState!.CompatibilityIssues);
+        _storage.Save(path, Edited(model));
+        var saved = _storage.Open(path);
+        Assert.Empty(saved.FileState!.CompatibilityIssues);
+        Assert.Equal(500u, saved.Window.TabRatio);
+        Assert.True(saved.Sheets[0].Data.CustomDefaultRowHeight);
+        Assert.Equal(30, saved.Sheets[0].DefaultRowHeight);
+        Assert.Equal("FF17365D", saved.Styles[0].FillColor);
+        Edit(path, "xl/styles.xml", doc =>
+        {
+            var bg = doc!.Descendants(Main + "bgColor").Single();
+            Assert.Equal("FF1F4E78", (string?)bg.Attribute("rgb"));
+            bg.Parent!.SetAttributeValue("patternType", "darkGrid");
+            return doc;
+        });
+        Assert.NotEmpty(_storage.Open(path).FileState!.CompatibilityIssues);
+    }
+
+    [Theory]
+    [InlineData("命名范围")]
+    [InlineData("Named Ranges")]
+    public void VerifiedPrintAreaTitleTracksSheetRenameAndAreaRemoval(string label)
+    {
+        var path = Source();
+        Edit(path, "xl/workbook.xml", doc =>
+        {
+            doc!.Root!.Element(Main + "definedNames")?.Remove();
+            doc.Root.Element(Main + "sheets")!.AddAfterSelf(new XElement(Main + "definedNames",
+                new XElement(Main + "definedName", new XAttribute("name", "_xlnm.Print_Area"),
+                    new XAttribute("localSheetId", 0), "原表!$A$1:$B$2")));
+            return doc;
+        });
+        Edit(path, "docProps/app.xml", doc =>
+        {
+            var headings = doc!.Root!.Element(App + "HeadingPairs")!.Element(Vt + "vector")!;
+            headings.SetAttributeValue("size", 4);
+            headings.Add(new XElement(Vt + "variant", new XElement(Vt + "lpstr", label)),
+                new XElement(Vt + "variant", new XElement(Vt + "i4", 1)));
+            var titles = doc.Root.Element(App + "TitlesOfParts")!.Element(Vt + "vector")!;
+            titles.SetAttributeValue("size", 2);
+            titles.Add(new XElement(Vt + "lpstr", "原表!Print_Area"));
+            return doc;
+        });
+        var model = _storage.Open(path);
+        Assert.Empty(model.FileState!.CompatibilityIssues);
+        var output = PathFor("renamed.xlsx");
+        _storage.Save(output, Edited(model));
+        Assert.Equal(Part(path, "docProps/app.xml"), Part(output, "docProps/app.xml"));
+        _storage.Save(output, model.WithSheets([model.Sheets[0].WithName("新表")]));
+        Assert.Contains("新表!Print_Area", Encoding.UTF8.GetString(Part(output, "docProps/app.xml")));
+        _storage.Save(output, model.WithSheets([model.Sheets[0].WithPrinting(new())]));
+        Assert.DoesNotContain(label, Encoding.UTF8.GetString(Part(output, "docProps/app.xml")));
+        Edit(path, "docProps/app.xml", doc =>
+        {
+            doc!.Descendants(Vt + "lpstr").Last().Value = "别表!Print_Area";
+            return doc;
+        });
+        Assert.NotEmpty(_storage.Open(path).FileState!.CompatibilityIssues);
+    }
+
+    [Fact]
     public void TitleIndexTracksRenameAddDeleteAndOrderWhileOtherPropertiesRemainExact()
     {
         var path = Source(); var original = _storage.Open(path);

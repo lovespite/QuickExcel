@@ -46,9 +46,9 @@ internal static class XlsxOfficeMetadata
         if (element.Name.Namespace != Main) return false;
         return element.Name.LocalName switch
         {
-            "workbook" or "worksheet" when attribute.Name == Mc + "Ignorable" => Ignorable(element, attribute.Value),
+            "workbook" or "worksheet" or "comments" when attribute.Name == Mc + "Ignorable" => Ignorable(element, attribute.Value),
             "workbookPr" when attribute.Name == "codeName" => attribute.Value.Length is > 0 and <= 1024,
-            "worksheet" when attribute.Name == Revision + "uid" => GuidValue(attribute),
+            "worksheet" or "comment" when attribute.Name == Revision + "uid" => GuidValue(attribute),
             "workbookView" when attribute.Name == Revision2 + "uid" => GuidValue(attribute),
             "row" or "sheetFormatPr" when attribute.Name == Ac + "dyDescent" => Descent(element) is not null,
             _ => false

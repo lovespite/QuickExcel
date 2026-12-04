@@ -36,7 +36,7 @@ internal static partial class XlsxFiltering
 
     private static WorksheetSnapshot MapFilters(WorksheetSnapshot sheet, Func<int, WorksheetAutoFilter, int, AutoFilterColumn, AutoFilterColumn> map)
     {
-        WorksheetAutoFilter? Convert(int table, WorksheetAutoFilter? filter) => filter is null ? null :
+        WorksheetAutoFilter? Convert(int table, WorksheetAutoFilter? filter) => filter is null || filter.SavedFilteredRows is not null ? filter :
             new(filter.Range, filter.Columns.Select(p => KeyValuePair.Create(p.Key, map(table, filter, p.Key, p.Value))));
         return sheet.WithData(sheet.Data with { Filter = Convert(0, sheet.Data.Filter),
             Tables = sheet.Data.Tables.Select(t => t.WithFilter(Convert(t.Id, t.Filter))).ToImmutableArray() });
