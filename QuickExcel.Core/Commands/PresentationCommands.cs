@@ -110,7 +110,14 @@ public sealed class SortRangeCommand : DocumentCommand
             var row = dataFirst + index;
             var source = sheet.GetCell(order[index], column);
             var position = new CellPosition(row, column);
-            if (source is null) { cells.Remove(position); continue; }
+            if (source is null)
+            {
+                var oldStyle = sheet.GetInheritedStyleId(order[index], column);
+                if (!sheet.Data.RangeStyles.IsEmpty && oldStyle != sheet.GetInheritedStyleId(row, column))
+                    cells[position] = new(CellContent.FromLiteral(CellValue.Blank, oldStyle));
+                else cells.Remove(position);
+                continue;
+            }
             if (source.Content.Kind == CellContentKind.Formula && order[index] != row)
             {
                 var delta = row - order[index];
@@ -159,6 +166,42 @@ public sealed record CellStylePatch(bool? Bold = null, bool? Italic = null, stri
     string? LeftBorderColor = null, string? RightBorderColor = null, string? TopBorderColor = null, string? BottomBorderColor = null,
     int? DiagonalBorder = null, string? DiagonalBorderColor = null, bool? DiagonalUp = null, bool? DiagonalDown = null)
 {
+    internal CellContent FormatContent(CellContent content, int id, StyleDefinition inherited,
+        Dictionary<(RichCellText, int), RichCellText> mappedRuns)
+    {
+        var originalId = content.StyleId;
+        if (content.RichText is { } rich && (Reset || Bold.HasValue || Italic.HasValue || FontName is not null || FontSize.HasValue || FontColor is not null || ClearFontColor || Underline is not null || Strike.HasValue))
+        {
+            if (!mappedRuns.TryGetValue((rich, originalId), out var updatedText))
+            {
+                // Whole-cell font commands explicitly override every run, like Excel; other patches leave runs intact.
+                var runs = rich.Runs.Select(run =>
+                {
+                    if (Reset) return run with { Font = null };
+                    var font = run.Font ?? new TextRunFont(inherited.FontName, inherited.FontSize, inherited.Bold, inherited.Italic, inherited.FontColor,
+                        Scheme: inherited.FontScheme, EastAsianName: inherited.EastAsianFontName, ResolvedName: inherited.FontName,
+                        Underline: inherited.Underline, Strike: inherited.Strike);
+                    var clearColor = ClearFontColor;
+                    return run with { Font = font with
+                    {
+                        Bold = Bold ?? font.Bold, Italic = Italic ?? font.Italic,
+                        Underline = Underline == "none" ? null : Underline ?? font.Underline, Strike = Strike ?? font.Strike, Size = FontSize ?? font.Size,
+                        Name = FontName ?? font.Name, ResolvedName = FontName ?? font.ResolvedName,
+                        EastAsianName = FontName is null ? font.EastAsianName : null, Scheme = FontName is null ? font.Scheme : null,
+                        Color = clearColor ? null : FontColor ?? font.Color, RawRgb = clearColor ? null : FontColor ?? font.RawRgb,
+                        ThemeColor = clearColor || FontColor is not null ? null : font.ThemeColor,
+                        IndexedColor = clearColor || FontColor is not null ? null : font.IndexedColor,
+                        AutoColor = clearColor || FontColor is not null ? null : font.AutoColor,
+                        Tint = clearColor || FontColor is not null ? null : font.Tint
+                    } };
+                });
+                mappedRuns.Add((rich, originalId), updatedText = new(runs));
+            }
+            content = CellContent.FromRichText(updatedText, id) with { PhoneticProperties = content.PhoneticProperties };
+        }
+        return content.WithStyle(id);
+    }
+
     internal StyleDefinition Apply(StyleDefinition style)
     {
         if (Reset) return new();
@@ -205,14 +248,14 @@ public sealed record CellStylePatch(bool? Bold = null, bool? Italic = null, stri
     }
 }
 
-public sealed class SetCellStyleCommand : DocumentCommand
+public sealed class SetCellStyleCommand : DocumentCommand, ICellFormattingCommand
 {
-    private readonly ImmutableArray<CellAddress> _addresses;
+    int ICellFormattingCommand.TargetCount => _addresses.Length;
+    private readonly CellAddress[] _addresses;
     private readonly CellStylePatch _patch;
     public SetCellStyleCommand(IEnumerable<CellAddress> addresses, CellStylePatch patch)
     {
-        _addresses = addresses.Take(20_001).ToImmutableArray();
-        if (_addresses.Length > 20_000) throw new ArgumentException(MessageText.Get("样式编辑上限为 20,000 格。"));
+        _addresses = ICellFormattingCommand.Capture(addresses);
         _patch = patch;
     }
     internal override CommandDraft Prepare(WorkbookSnapshot snapshot)
@@ -221,43 +264,24 @@ public sealed class SetCellStyleCommand : DocumentCommand
         var styleIds = new Dictionary<StyleDefinition, int>();
         for (var i = 0; i < styles.Count; i++) styleIds.TryAdd(styles[i], i);
         var edits = new List<CellEdit>();
+        var mappedStyles = new Dictionary<int, int>();
+        var mappedRuns = new Dictionary<(RichCellText, int), RichCellText>();
         foreach (var address in _addresses.Distinct())
         {
             var sheet = snapshot.GetSheet(address.SheetId);
-            var style = _patch.Apply(snapshot.Styles[sheet.GetStyleId(address.Row, address.Column)]);
-            if (!styleIds.TryGetValue(style, out var id))
+            var originalId = sheet.GetStyleId(address.Row, address.Column);
+            if (!mappedStyles.TryGetValue(originalId, out var id))
             {
-                if (styles.Count >= WorkbookLimits.MaxStyles) throw new InvalidOperationException(MessageText.Format($"样式数量超过 {WorkbookLimits.MaxStyles}，操作未应用。"));
-                id = styles.Count; styles.Add(style); styleIds.Add(style, id);
+                var style = _patch.Apply(snapshot.Styles[originalId]);
+                if (!styleIds.TryGetValue(style, out id))
+                {
+                    if (styles.Count >= WorkbookLimits.MaxStyles) throw new InvalidOperationException(MessageText.Format($"样式数量超过 {WorkbookLimits.MaxStyles}，操作未应用。"));
+                    id = styles.Count; styles.Add(style); styleIds.Add(style, id);
+                }
+                mappedStyles.Add(originalId, id);
             }
             var content = sheet.GetCell(address.Row, address.Column)?.Content ?? CellContent.FromLiteral(CellValue.Blank);
-            if (content.RichText is { } rich && (_patch.Reset || _patch.Bold.HasValue || _patch.Italic.HasValue || _patch.FontName is not null || _patch.FontSize.HasValue || _patch.FontColor is not null || _patch.ClearFontColor || _patch.Underline is not null || _patch.Strike.HasValue))
-            {
-                // Whole-cell font commands explicitly override every run, like Excel; other patches leave runs intact.
-                var runs = rich.Runs.Select(run =>
-                {
-                    if (_patch.Reset) return run with { Font = null };
-                    var inherited = snapshot.Styles[content.StyleId];
-                    var font = run.Font ?? new TextRunFont(inherited.FontName, inherited.FontSize, inherited.Bold, inherited.Italic, inherited.FontColor,
-                        Scheme: inherited.FontScheme, EastAsianName: inherited.EastAsianFontName, ResolvedName: inherited.FontName,
-                        Underline: inherited.Underline, Strike: inherited.Strike);
-                    var clearColor = _patch.ClearFontColor;
-                    return run with { Font = font with
-                    {
-                        Bold = _patch.Bold ?? font.Bold, Italic = _patch.Italic ?? font.Italic,
-                        Underline = _patch.Underline == "none" ? null : _patch.Underline ?? font.Underline, Strike = _patch.Strike ?? font.Strike, Size = _patch.FontSize ?? font.Size,
-                        Name = _patch.FontName ?? font.Name, ResolvedName = _patch.FontName ?? font.ResolvedName,
-                        EastAsianName = _patch.FontName is null ? font.EastAsianName : null, Scheme = _patch.FontName is null ? font.Scheme : null,
-                        Color = clearColor ? null : _patch.FontColor ?? font.Color, RawRgb = clearColor ? null : _patch.FontColor ?? font.RawRgb,
-                        ThemeColor = clearColor || _patch.FontColor is not null ? null : font.ThemeColor,
-                        IndexedColor = clearColor || _patch.FontColor is not null ? null : font.IndexedColor,
-                        AutoColor = clearColor || _patch.FontColor is not null ? null : font.AutoColor,
-                        Tint = clearColor || _patch.FontColor is not null ? null : font.Tint
-                    } };
-                });
-                content = CellContent.FromRichText(new(runs), id) with { PhoneticProperties = content.PhoneticProperties };
-            }
-            var updated = content.WithStyle(id);
+            var updated = _patch.FormatContent(content, id, snapshot.Styles[originalId], mappedRuns);
             if (updated != sheet.GetCell(address.Row,address.Column)?.Content) edits.Add(new(address,updated));
         }
         var styled = new WorkbookSnapshot(snapshot.DocumentId, snapshot.Revision, snapshot.DateSystem, snapshot.Sheets,

@@ -19,14 +19,14 @@ internal static class TypedWorkbookXml
     private const string ErrorExtension = "urn:quickexcel:cell-error:v2";
     private const string SheetType = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
 
-    public static TypedWorkbookRead Read(byte[] bytes, FileReadBudget budget)
+    public static TypedWorkbookRead Read(byte[] bytes, FileReadBudget budget, IReadOnlyDictionary<string, WorksheetSnapshot>? rangeSheets = null)
     {
         var package = new XlsxPackage(bytes, budget);
-        try { return Read(package, budget); }
+        try { return Read(package, budget, rangeSheets); }
         catch (Exception exception) when (exception is InvalidDataException or FormatException or OverflowException or ArgumentException or NotSupportedException)
         { package.AttachRejection(exception); throw; }
     }
-    private static TypedWorkbookRead Read(XlsxPackage package, FileReadBudget budget)
+    private static TypedWorkbookRead Read(XlsxPackage package, FileReadBudget budget, IReadOnlyDictionary<string, WorksheetSnapshot>? rangeSheets)
     {
         var workbookPart = package.RelatedByType("", "officeDocument", true)!;
         package.RequireType(workbookPart, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml");
@@ -88,6 +88,9 @@ internal static class TypedWorkbookXml
             var sheetId = Attr(definition, "sheetId");
             if (Int(sheetId, int.MaxValue) == 0 || !sheetIds.Add(Int(sheetId, int.MaxValue).ToString(CultureInfo.InvariantCulture))) throw new InvalidDataException("工作表编号无效或重复。");
             var path = package.Related(workbookPart, Attr(definition, Rel + "id"), "worksheet");
+            var rangeSheet = rangeSheets?.GetValueOrDefault(path);
+            if (rangeSheet is not null && rangeSheet.Data.RangeStyles.Any(v => v.StyleId >= styles.Count))
+                throw new InvalidDataException("区域引用了不存在的样式。");
             if (!sheetPaths.Add(path)) throw new InvalidDataException("多张工作表指向同一部件。");
             package.RequireType(path, SheetType);
             package.RegisterSheet(path, Decode(Attr(definition, "name")));
@@ -151,7 +154,8 @@ internal static class TypedWorkbookXml
                     if (cellMetadata > 0 && !dynamicMetadata.Contains(cellMetadata))
                         package.Loss("单元格元数据未能绑定到支持的动态数组属性。", "cell/metadata", path, element);
                     var style = element.Attribute("s") is not null ? Style(element, "s", styles.Count)
-                        : rowMetadata.ApplyStyle ? rowMetadata.StyleId : columns.GetValueOrDefault(position.Column)?.StyleId ?? 0;
+                        : rangeSheet?.GetRangeStyleId(position.Row, position.Column)
+                            ?? (rowMetadata.ApplyStyle ? rowMetadata.StyleId : columns.GetValueOrDefault(position.Column)?.StyleId ?? 0);
                     var value = Value(element, strings, package, path, textReader, dateSystem, out var text);
                     value = XlsxRichErrors.Apply(element, value, richErrors, package, path);
                     var blockedSpill = XlsxRichErrors.SpillExtent(element, richErrors);
@@ -281,7 +285,7 @@ internal static class TypedWorkbookXml
             { DefaultColumnWidth = modeledDefaultWidth, ImplicitColumnWidth = format?.Attribute("defaultColWidth") is null, Charts = XlsxCharts.Read(package, workbookPart, path, sheet, imageGeometry), Protection = XlsxProtection.Read(package, path, sheet), Outline = XlsxOutline.Read(package, path, sheet), Tables = XlsxTables.Read(package, workbookPart, path, sheet, preservedFormulas, Decode(Attr(definition, "name"))),
                 Validations = XlsxValidation.Read(package, path, sheet), ConditionalFormats = XlsxConditionalFormatting.Read(package, workbookPart, path, sheet),
                 DefaultRowDescent = XlsxOfficeMetadata.Descent(format), IgnoredErrors = XlsxOfficeMetadata.ReadIgnoredErrors(sheet),
-                ExcelColumnBands = [.. excelBands.OrderBy(b => b.First)],
+                ExcelColumnBands = [.. excelBands.OrderBy(b => b.First)], RangeStyles = rangeSheet?.Data.RangeStyles ?? [],
                 PhoneticProperties = XlsxOfficeMetadata.ReadPhonetic(package, workbookPart, path, sheet) };
             var threads = XlsxThreadedComments.Read(package, workbookPart, path, Decode(Attr(definition, "name")));
             dataState = dataState with { ThreadComments = threads?.Models ?? [], CommentFallback = threads?.Fallback is not null };
@@ -466,7 +470,8 @@ internal static class TypedWorkbookXml
         return result;
     }
 
-    public static byte[] Write(WorkbookSnapshot snapshot, bool valuesOnly, CancellationToken cancellationToken, bool recoveryOverlay = false)
+    public static byte[] Write(WorkbookSnapshot snapshot, bool valuesOnly, CancellationToken cancellationToken, bool recoveryOverlay = false,
+        bool rangeStylesInPackage = false)
     {
         if (!valuesOnly && snapshot.FileState?.FormulaReadOnly == true) throw new InvalidOperationException(MessageText.Get(WorkbookFileState.FormulaReadOnlyMessage));
         if (!valuesOnly && snapshot.Sheets.Any(s => s.Cells.Values.Any(c => c.Content.DynamicArray &&
@@ -626,7 +631,9 @@ internal static class TypedWorkbookXml
                 if (grouped.TryGetValue(rowIndex, out var rowCells))
                     foreach (var (position, cell) in rowCells)
                     {
-                        var xml = WriteCell(position, cell, valuesOnly, richErrorKeys, shared);
+                        var inheritsRange = rangeStylesInPackage && !sheet.Data.RangeStyles.IsEmpty &&
+                            cell.Content.StyleId == sheet.GetRangeStyleId(position.Row, position.Column);
+                        var xml = WriteCell(position, cell, valuesOnly, richErrorKeys, shared, inheritsRange);
                         if (cell.Content.PhoneticProperties is { } preference) xml.Element(Main + "is")?.Add(FontPreference(preference));
                         row.Add(xml);
                     }
@@ -730,9 +737,9 @@ internal static class TypedWorkbookXml
     private static long RichAllocation(RichCellText rich) => rich.Runs.Sum(run => 512L +
         ((run.Font?.Name?.Length ?? 0) + (run.Font?.EastAsianName?.Length ?? 0)) * 8L);
 
-    private static XElement WriteCell(CellPosition position, CellSnapshot cell, bool valuesOnly, IReadOnlyDictionary<XlsxRichErrors.ErrorKey,int> richErrorKeys, Dictionary<string, int> shared)
+    private static XElement WriteCell(CellPosition position, CellSnapshot cell, bool valuesOnly, IReadOnlyDictionary<XlsxRichErrors.ErrorKey,int> richErrorKeys, Dictionary<string, int> shared, bool inheritsRange)
     {
-        var result = new XElement(Main + "c", new XAttribute("r", Reference(position)), new XAttribute("s", cell.Content.StyleId));
+        var result = new XElement(Main + "c", new XAttribute("r", Reference(position)), inheritsRange ? null : new XAttribute("s", cell.Content.StyleId));
         var formula = !valuesOnly && cell.Content.Kind == CellContentKind.Formula;
         if (formula)
         {

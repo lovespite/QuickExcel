@@ -72,7 +72,8 @@ public sealed class ShiftAxisCommand(SheetId sheetId, SheetAxis axis, int index,
             var right = end >= index + count ? end : Math.Min(end, index - 1);
             return left > right ? null : (Position(left)!.Value, Position(right)!.Value);
         }
-        var transformed = StructureEdits.Axis(snapshot, target, axis, Position, Interval, MergedCellToExpand);
+        var styles = ShiftRangeStyles.Map(snapshot, target, this, Interval);
+        var transformed = StructureEdits.Axis(snapshot, target, axis, Position, Interval, MergedCellToExpand, styles);
         if (!delete)
         {
             transformed = InheritInsertedFormatting(transformed, target, axis, index, count);
@@ -205,7 +206,8 @@ internal static class StructureEdits
     }
 
     internal static WorkbookSnapshot Axis(WorkbookSnapshot snapshot, WorksheetSnapshot target, SheetAxis axis,
-        Func<int, int?> position, Func<int, int, (int Start, int End)?> interval, CellRectangle? expandMerge = null)
+        Func<int, int?> position, Func<int, int, (int Start, int End)?> interval, CellRectangle? expandMerge = null,
+        ImmutableArray<RangeStyle> shiftedStyles = default)
     {
         if (!target.Data.Charts.IsEmpty || snapshot.Sheets.SelectMany(s => s.Data.Charts).SelectMany(c => c.Series).SelectMany(s => new[] { s.NameReference, s.Categories, s.Values })
             .OfType<string>().Any(f => string.Equals(WorksheetChart.ParseReference(f).Sheet, target.Name, StringComparison.OrdinalIgnoreCase)))
@@ -302,7 +304,7 @@ internal static class StructureEdits
                 axis == SheetAxis.Column ? Metadata(sheet.Columns) : sheet.Columns, merges.Select(m => m.ToString()), images,
                 sheet.ShowGridLines, sheet.DefaultRowHeight, sheet.TabColor, sheet.View, sheet.Visibility,
                 PrintingStructure.Axis(sheet.Printing, axis, position, interval), sheet.Annotations,
-                ConditionalStructure.Normalize(target, TableStructure.NormalizeTemplates(target, DataStructure.Axis(sheet.Data, axis, position, interval), axis, position, Transform), axis, position, Transform));
+                ConditionalStructure.Normalize(target, TableStructure.NormalizeTemplates(target, DataStructure.Axis(sheet.Data, axis, position, interval, shiftedStyles), axis, position, Transform), axis, position, Transform));
         });
     }
 

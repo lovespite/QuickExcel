@@ -50,6 +50,11 @@ public sealed class DeleteCellsCommand(SheetId sheetId, CellRectangle range, Cel
             .Distinct().Take(4097).ToImmutableArray();
         if (ignored.Length > 4096)
             throw new NotSupportedException(MessageText.Get("操作会使忽略错误提示的区域超过 4096 个，整批操作未应用。"));
+        var styles = source.Data.RangeStyles;
+        if (styles.Any(s => ValidationSafety.Overlaps(s.Range, Affected)))
+            styles = styles.SelectMany(s => Pieces(s.Range).Select(r => s with { Range = r }))
+                .Take(WorkbookLimits.MaxRangeStyles + 1).ToImmutableArray();
+        var destinationSheet = styles == source.Data.RangeStyles ? source : source.WithData(source.Data with { RangeStyles = styles });
 
         var transformed = StructureEdits.Transform(snapshot, Transform, (sheet, cells) =>
         {
@@ -60,10 +65,10 @@ public sealed class DeleteCellsCommand(SheetId sheetId, CellRectangle range, Cel
                 if (Position(position) is not { } destination) continue;
                 relocated.Add(destination, cell);
             }
-            MoveInheritedStyles(source, relocated);
+            MoveInheritedStyles(source, destinationSheet, relocated);
             return new(sheet.Id, sheet.Name, relocated, sheet.Rows, sheet.Columns, merges, sheet.Images,
                 sheet.ShowGridLines, sheet.DefaultRowHeight, sheet.TabColor, sheet.View, sheet.Visibility, sheet.Printing,
-                sheet.Annotations, sheet.Data with { IgnoredErrors = ignored });
+                sheet.Annotations, sheet.Data with { IgnoredErrors = ignored, RangeStyles = styles });
         });
         return StructureEdits.Draft(snapshot, transformed);
     }
@@ -136,7 +141,7 @@ public sealed class DeleteCellsCommand(SheetId sheetId, CellRectangle range, Cel
         return result;
     }
 
-    private void MoveInheritedStyles(WorksheetSnapshot sheet, ImmutableDictionary<CellPosition, CellSnapshot>.Builder cells)
+    private void MoveInheritedStyles(WorksheetSnapshot sheet, WorksheetSnapshot target, ImmutableDictionary<CellPosition, CellSnapshot>.Builder cells)
     {
         var indexes = Horizontal ? sheet.Columns.Where(p => p.Value.StyleId != 0).Select(p => p.Key)
             : sheet.Rows.Where(p => p.Value.ApplyStyle).Select(p => p.Key);
@@ -156,7 +161,7 @@ public sealed class DeleteCellsCommand(SheetId sheetId, CellRectangle range, Cel
             var source = Horizontal ? destination with { Column = index + Count } : destination with { Row = index + Count };
             if (sheet.Cells.ContainsKey(source)) continue;
             var style = sheet.GetInheritedStyleId(source.Row, source.Column);
-            if (style == sheet.GetInheritedStyleId(destination.Row, destination.Column)) continue;
+            if (style == target.GetInheritedStyleId(destination.Row, destination.Column)) continue;
             if (++added > WorkbookClipboard.MaxCells)
                 throw new NotSupportedException(MessageText.Get("删除移动区域的继承格式过多，请缩小选区。"));
             cells[destination] = new(CellContent.FromLiteral(CellValue.Blank, style));

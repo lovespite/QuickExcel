@@ -13,6 +13,13 @@ public enum BorderPreset { Bottom, Top, Left, Right, None, All, Outside, ThickOu
 
 public static class CellBorders
 {
+    internal static void Validate(CellBorderPatch patch)
+    {
+        foreach (var stroke in new[] { patch.Left, patch.Right, patch.Top, patch.Bottom, patch.InsideHorizontal, patch.InsideVertical, patch.Diagonal }.OfType<BorderStroke>())
+            if (stroke.Style is < 0 or > 13 || stroke.Color is { } color && (color.Length != 8 || color.Any(c => !Uri.IsHexDigit(c))))
+                throw new ArgumentException(MessageText.Get("边框线型或颜色无效。"));
+    }
+
     public static CellBorderPatch Preset(BorderPreset preset, int style = 1, string? color = null)
     {
         var line = new BorderStroke(style, color); var thick = new BorderStroke(5, color); var doubleLine = new BorderStroke(6, color);
@@ -36,24 +43,28 @@ public static class CellBorders
 }
 
 /// <summary>One atomic edit over the visible selected cells. Shared edges also clear opposing direct borders.</summary>
-public sealed class SetCellBordersCommand : DocumentCommand
+public sealed class SetCellBordersCommand : DocumentCommand, ICellFormattingCommand
 {
+    int ICellFormattingCommand.TargetCount => _addresses.Length;
     private readonly CellAddress[] _addresses;
     private readonly CellBorderPatch _patch;
     public SetCellBordersCommand(IEnumerable<CellAddress> addresses, CellBorderPatch patch)
     {
-        _addresses = addresses.Distinct().Take(20_001).ToArray(); _patch = patch;
-        if (_addresses.Length > 20_000) throw new ArgumentException("边框设置上限为 20,000 格。");
+        _addresses = ICellFormattingCommand.Capture(addresses); _patch = patch;
     }
 
     internal override CommandDraft Prepare(WorkbookSnapshot snapshot)
     {
-        foreach (var stroke in new[] { _patch.Left, _patch.Right, _patch.Top, _patch.Bottom, _patch.InsideHorizontal, _patch.InsideVertical, _patch.Diagonal }.OfType<BorderStroke>())
-            if (stroke.Style is < 0 or > 13 || stroke.Color is { } color && (color.Length != 8 || color.Any(c => !Uri.IsHexDigit(c))))
-                throw new ArgumentException("边框线型或颜色无效。");
+        CellBorders.Validate(_patch);
         var selected = _addresses.ToHashSet();
         var pending = new Dictionary<CellAddress, StyleDefinition>();
-        foreach (var group in _addresses.GroupBy(a => a.SheetId))
+        var variants = new Dictionary<StyleDefinition, Dictionary<(int, BorderStroke), StyleDefinition>>(ReferenceEqualityComparer.Instance);
+        var diagonals = new Dictionary<StyleDefinition, StyleDefinition>(ReferenceEqualityComparer.Instance);
+        var clear = new BorderStroke(0);
+        var edges = new[] {
+            (0, 0, -1, _patch.Left, _patch.InsideVertical), (1, 0, 1, _patch.Right, _patch.InsideVertical),
+            (2, -1, 0, _patch.Top, _patch.InsideHorizontal), (3, 1, 0, _patch.Bottom, _patch.InsideHorizontal) };
+        foreach (var group in selected.GroupBy(a => a.SheetId))
         {
             var sheet = snapshot.GetSheet(group.Key);
             var merged = new Dictionary<CellPosition, CellRectangle>();
@@ -69,39 +80,43 @@ public sealed class SetCellBordersCommand : DocumentCommand
             void Edge(CellAddress a, int side, BorderStroke stroke)
             {
                 var s = Get(a); var color = stroke.Color; // null explicitly means automatic, not the previous color.
-                pending[a] = side switch
-                {
-                    0 => s with { LeftBorder = stroke.Style, LeftBorderColor = color },
-                    1 => s with { RightBorder = stroke.Style, RightBorderColor = color },
-                    2 => s with { TopBorder = stroke.Style, TopBorderColor = color },
-                    _ => s with { BottomBorder = stroke.Style, BottomBorderColor = color }
-                };
+                // Reuse the same immutable variants across cells with identical edges.
+                if (!variants.TryGetValue(s, out var strokes)) variants[s] = strokes = new();
+                if (!strokes.TryGetValue((side, stroke), out var result))
+                    strokes[(side, stroke)] = result = side switch
+                    {
+                        0 => s with { LeftBorder = stroke.Style, LeftBorderColor = color },
+                        1 => s with { RightBorder = stroke.Style, RightBorderColor = color },
+                        2 => s with { TopBorder = stroke.Style, TopBorderColor = color },
+                        _ => s with { BottomBorder = stroke.Style, BottomBorderColor = color }
+                    };
+                pending[a] = result;
             }
             foreach (var a in group)
             {
                 WorkbookLimits.ValidatePosition(a.Row, a.Column);
                 var hasMerge = merged.TryGetValue(new(a.Row, a.Column), out var merge);
-                foreach (var (side, dr, dc, outside, inside) in new[] {
-                    (0, 0, -1, _patch.Left, _patch.InsideVertical), (1, 0, 1, _patch.Right, _patch.InsideVertical),
-                    (2, -1, 0, _patch.Top, _patch.InsideHorizontal), (3, 1, 0, _patch.Bottom, _patch.InsideHorizontal) })
+                foreach (var (side, dr, dc, outside, inside) in edges)
                 {
                     var nr = a.Row + dr; var nc = a.Column + dc;
                     if (hasMerge && merge.Contains(nr, nc)) continue;
                     var next = new CellAddress(a.SheetId, nr, nc); var within = selected.Contains(next);
                     if ((within ? inside : outside) is not { } stroke) continue;
                     Edge(a, side, stroke);
-                    if (nr >= 0 && nc >= 0 && nr < WorkbookLimits.MaxRows && nc < WorkbookLimits.MaxColumns)
+                    if (!within && nr >= 0 && nc >= 0 && nr < WorkbookLimits.MaxRows && nc < WorkbookLimits.MaxColumns)
                     {
-                        // Both sides of an internal edge agree; outside neighbors only lose the conflicting edge.
-                        Edge(next, side ^ 1, within ? stroke : new(0));
+                        // Selected neighbors apply the same inside stroke on their own pass.
+                        Edge(next, side ^ 1, clear);
                     }
                 }
                 if ((!hasMerge || a.Row == merge.Top && a.Column == merge.Left) && (_patch.Diagonal is not null || _patch.DiagonalUp.HasValue || _patch.DiagonalDown.HasValue))
                 {
                     var s = Get(a);
-                    pending[a] = s with { DiagonalBorder = _patch.Diagonal?.Style ?? s.DiagonalBorder,
-                        DiagonalBorderColor = _patch.Diagonal is null ? s.DiagonalBorderColor : _patch.Diagonal.Color,
-                        DiagonalUp = _patch.DiagonalUp ?? s.DiagonalUp, DiagonalDown = _patch.DiagonalDown ?? s.DiagonalDown };
+                    if (!diagonals.TryGetValue(s, out var diagonal))
+                        diagonals[s] = diagonal = s with { DiagonalBorder = _patch.Diagonal?.Style ?? s.DiagonalBorder,
+                            DiagonalBorderColor = _patch.Diagonal is null ? s.DiagonalBorderColor : _patch.Diagonal.Color,
+                            DiagonalUp = _patch.DiagonalUp ?? s.DiagonalUp, DiagonalDown = _patch.DiagonalDown ?? s.DiagonalDown };
+                    pending[a] = diagonal;
                 }
             }
         }

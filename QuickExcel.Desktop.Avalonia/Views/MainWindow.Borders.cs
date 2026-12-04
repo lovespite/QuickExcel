@@ -51,31 +51,13 @@ public sealed partial class MainWindow
     }
     private async Task ApplyBordersAsync(CellBorderPatch patch)
     {
-        if (await CommitEditorsAsync() && await ExecuteAsync(new SetCellBordersCommand(VisibleAddresses(), patch))) RememberBorders(patch);
+        if (await CommitEditorsAsync() && await ExecuteAsync(new FormatRangesCommand(Document.Snapshot.ActiveSheetId, FormatRanges(), borders: patch))) RememberBorders(patch);
     }
     private void RememberBorders(CellBorderPatch patch)
     {
         _lastBorderPatch = patch;
         if (_borderIcon is { } icon) icon.Patch = patch;
     }
-    private BorderStroke?[] SelectionBorders(CellAddress[] addresses)
-    {
-        var set = addresses.ToHashSet(); var values = Enumerable.Range(0, 8).Select(_ => new HashSet<BorderStroke>()).ToArray();
-        var sheet = Document.Snapshot.Sheets[SheetIndex]; var merges = sheet.MergedCells.Select(CellRectangle.Parse).ToArray();
-        foreach (var a in addresses)
-        {
-            var s = Document.Snapshot.Styles[sheet.GetStyleId(a.Row, a.Column)];
-            var merge = merges.FirstOrDefault(m => m.Contains(a.Row, a.Column));
-            foreach (var (i, nr, nc, kind, color) in new[] {
-                (0, a.Row, a.Column - 1, s.LeftBorder, s.LeftBorderColor), (1, a.Row, a.Column + 1, s.RightBorder, s.RightBorderColor),
-                (2, a.Row - 1, a.Column, s.TopBorder, s.TopBorderColor), (3, a.Row + 1, a.Column, s.BottomBorder, s.BottomBorderColor) })
-            {
-                if (merge != default && merge.Contains(nr, nc)) continue;
-                values[set.Contains(new(a.SheetId, nr, nc)) ? i < 2 ? 5 : 4 : i].Add(new(kind, color));
-            }
-            if (merge == default || a.Row == merge.Top && a.Column == merge.Left)
-            { values[6].Add(new(s.DiagonalUp ? s.DiagonalBorder : 0, s.DiagonalBorderColor)); values[7].Add(new(s.DiagonalDown ? s.DiagonalBorder : 0, s.DiagonalBorderColor)); }
-        }
-        return values.Select(v => v.Count == 0 ? new(0) : v.Count == 1 ? v.Single() : (BorderStroke?)null).ToArray();
-    }
+    private BorderStroke?[] SelectionBorders(CellRectangle[] ranges) =>
+        QuickExcel.Presentation.SelectionBorderSummary.Read(Document.Snapshot, Document.Snapshot.ActiveSheetId, ranges);
 }

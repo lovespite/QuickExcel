@@ -8,7 +8,9 @@ public static class WorkbookLimits
     public const int MaxRows = 200_000;
     public const int MaxColumns = 2_048;
     public const int MaxStyles = 8_192;
+    public const int MaxRangeStyles = 65_536;
     public const int MaxCells = 1_000_000;
+    public const int MaxStandardFormatCells = 20_000;
     public const int MaxSheets = 64;
     public const int MaxCellTextLength = 32_767;
     public const int MaxSheetNameLength = 31;

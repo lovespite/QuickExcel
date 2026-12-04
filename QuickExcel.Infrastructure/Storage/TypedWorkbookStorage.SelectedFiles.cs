@@ -23,8 +23,8 @@ public sealed partial class TypedWorkbookStorage
             VerifyPackage(path, snapshot, package, cancellation);
             return package;
         }
-        var bytes = BuildXlsx(snapshot, false, cancellation, out var preserve, workbookPartOnly: copyType == "xlsx");
-        VerifyXlsx(path, snapshot, bytes, preserve, cancellation);
+        var bytes = BuildXlsx(snapshot, false, cancellation, out var preserve, out var projected, workbookPartOnly: copyType == "xlsx");
+        VerifyXlsx(path, projected, bytes, preserve, cancellation);
         return bytes;
     }
 

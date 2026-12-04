@@ -24,7 +24,8 @@ public sealed partial class TypedWorkbookStorage
 
     public static IReadOnlyList<WorkbookSavePart> InspectSavePlan(WorkbookSnapshot snapshot)
     {
-        if (snapshot.FileState is { } original && ContentEquals(snapshot, original.OriginalModel))
+        if (snapshot.FileState is { } original && ContentEquals(snapshot, original.OriginalModel) &&
+            !(original.SourceFormatVersion == 2 && RangeStylePackage.Present(snapshot)))
             return snapshot.Sheets.Any(s => s.Data.Charts.Any(c => c.IsExtended)) ?
                 [new("*", "preserve-package", "工作簿内容未变，保留原包部件；脚本另由 XLSQ 保存。"),
                  new("ChartEx", "repair-excel-compatibility", "写出 XLSX 时补齐缺失的图表样式依赖，并移除会导致 Excel 拒绝文件的系列轴引用；保留筛选和完整源数据。")] :
@@ -34,6 +35,8 @@ public sealed partial class TypedWorkbookStorage
             new("xl/workbook.xml; xl/worksheets/*; relationships", "rebuild", "由当前模型重建工作表、公式、名称、行列与关系；保留已验证的 Excel 版本/标识、行排版、拼音字体和错误提示范围。"),
             new("xl/styles.xml; xl/theme/*", "validated-preserve-or-rebuild", "仅保留已验证的命名样式、XF 与主题；单格修改追加组件。")
         };
+        if (RangeStylePackage.Present(snapshot))
+            result.Add(new("xl/worksheets/*", "project-range-styles", "XLSQ 单独保存区域样式。写出 XLSX 时转换为行列样式和必要的逐格格式，超出容量则停止保存。"));
         result.AddRange(XlsxMetadata.Plan(snapshot));
         result.AddRange(SaveIssues(snapshot).Select(issue => new WorkbookSavePart("unmodeled", "block-or-explicit-copy", issue)));
         return result;
@@ -42,17 +45,18 @@ public sealed partial class TypedWorkbookStorage
     private static WorkbookSaveResult SaveXlsx(string path, WorkbookSnapshot snapshot, bool discardUnsupported,
         CancellationToken cancellationToken, FileVersion? expected)
     {
-        var bytes = BuildXlsx(snapshot, discardUnsupported, cancellationToken, out var preserve);
+        var bytes = BuildXlsx(snapshot, discardUnsupported, cancellationToken, out var preserve, out var projected);
         WorkbookFileState? state = null;
         PackageIO.AtomicWrite(path, bytes, temp =>
         {
             var saved = PackageIO.ReadFile(temp, new(cancellationToken));
-            state = SavedFileState(snapshot, VerifyXlsx(path, snapshot, saved, preserve, cancellationToken));
+            state = SavedFileState(snapshot, VerifyXlsx(path, projected, saved, preserve, cancellationToken));
         }, cancellationToken, expected);
         return new(new(Convert.ToHexString(SHA256.HashData(bytes))), state!);
     }
 
-    private static byte[] BuildXlsx(WorkbookSnapshot snapshot, bool discardUnsupported, CancellationToken cancellationToken, out bool preserve, bool workbookPartOnly = false)
+    private static byte[] BuildXlsx(WorkbookSnapshot snapshot, bool discardUnsupported, CancellationToken cancellationToken,
+        out bool preserve, out WorkbookSnapshot projected, bool workbookPartOnly = false)
     {
         if (!workbookPartOnly && snapshot.LocalStorage.Entries.Count > 0) throw new InvalidOperationException(
             MessageText.Get("此工作簿含 localStorage 数据，主文件必须保存为 XLSQ。导出的 XLSX 副本不包含脚本存储。"));
@@ -61,6 +65,15 @@ public sealed partial class TypedWorkbookStorage
         var issues = SaveIssues(snapshot);
         if (!discardUnsupported && issues.Count > 0) throw new WorkbookCompatibilityException(issues);
         preserve = !discardUnsupported && snapshot.FileState is { } source && ContentEquals(snapshot, source.OriginalModel);
+        if (RangeStylePackage.Present(snapshot) && snapshot.FileState is { SourceFormatVersion: 2 } package)
+        {
+            // An XLSQ workbook part alone does not contain its range styles.
+            if (package.FormulaReadOnly) throw new InvalidOperationException(MessageText.Get(WorkbookFileState.FormulaReadOnlyMessage));
+            if (!discardUnsupported && package.CompatibilityIssues.Length != 0)
+                throw new WorkbookCompatibilityException(package.CompatibilityIssues);
+            preserve = false;
+        }
+        projected = XlsxRangeStyles.Project(snapshot, cancellationToken);
         if (!preserve)
         {
             void ValidateArity(string formula, string location)
@@ -80,7 +93,7 @@ public sealed partial class TypedWorkbookStorage
                 ValidateArity(cell.Content.FormulaText, sheet.Name + "!" + TypedWorkbookXml.Reference(position));
             }
         }
-        return preserve ? XlsxCharts.RepairPreservedExtendedCharts(snapshot.FileState!.OriginalWorkbook.ToArray(), snapshot, cancellationToken) : TypedWorkbookXml.Write(snapshot, false, cancellationToken);
+        return preserve ? XlsxCharts.RepairPreservedExtendedCharts(snapshot.FileState!.OriginalWorkbook.ToArray(), projected, cancellationToken) : TypedWorkbookXml.Write(projected, false, cancellationToken);
     }
 
     private static WorkbookFileState VerifyXlsx(string path, WorkbookSnapshot snapshot, byte[] saved, bool preserve, CancellationToken cancellationToken)

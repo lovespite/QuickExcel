@@ -45,6 +45,7 @@ public sealed class SheetViewState
     private WorkbookSnapshot? _evaluatedSnapshot;
     private DateTime? _filterDay;
     private ImmutableHashSet<int> _hidden = [];
+    public ImmutableHashSet<int> FilteredRows => _hidden;
     public DataRegion? Region { get; private set; }
     public ImmutableDictionary<int, ColumnFilter> Filters { get; private set; } = ImmutableDictionary<int, ColumnFilter>.Empty;
     public IReadOnlyList<SortKey> SortKeys { get; set; } = [];

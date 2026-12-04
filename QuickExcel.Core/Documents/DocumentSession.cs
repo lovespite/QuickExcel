@@ -207,12 +207,27 @@ public sealed partial class DocumentSession : IDisposable
                 if (!sourceChanged)
                 {
                     var first = previous?.Value;
-                    var start = first?.Start ?? HistoryFrame.Capture(before, _undo.Last?.Value.End);
-                    var changes = first is null ? draft.Changes : ActualChanges(start.Restore(), after,
-                        first.Changes.Concat(draft.Changes).DistinctBy(c => c.Address).ToImmutableArray());
-                    entry = new(start, HistoryFrame.Capture(after, start), changes,
-                        draft.StructureChanged || first?.StructureChanged == true, first is null && draft.CalculationUnchanged)
-                        { IsCellPaste = cellPaste || first?.IsCellPaste == true };
+                    var compact = !draft.StructureChanged &&
+                        (command is FormatRangesCommand or SetCellProtectionCommand or
+                            ICellFormattingCommand { TargetCount: > WorkbookLimits.MaxStandardFormatCells } || first?.Formatting is not null);
+                    var changes = draft.Changes;
+                    var origin = before;
+                    if (first is not null)
+                    {
+                        origin = first.Formatting?.Restore(first.Before, before, false) ?? first.Start.Restore();
+                        changes = ActualChanges(origin, after, first.Addresses.Concat(changes.Select(c => c.Address)).Distinct());
+                    }
+                    if (compact)
+                        entry = CaptureFormatting(origin, after, changes, first is null && draft.CalculationUnchanged);
+                    else
+                    {
+                        var prior = _undo.Last?.Value;
+                        var start = first is { Formatting: null } ? first.Start :
+                            HistoryFrame.Capture(origin, prior?.Formatting is null ? prior?.End : null);
+                        entry = new(start, HistoryFrame.Capture(after, start), changes,
+                            draft.StructureChanged || first?.StructureChanged == true, first is null && draft.CalculationUnchanged)
+                            { IsCellPaste = cellPaste || first?.IsCellPaste == true };
+                    }
                 }
                 if (entry is not null && entry.StandaloneBytes > HistoryBudgetBytes)
                     throw new InvalidOperationException(MessageText.Get("此操作超过撤销历史容量，尚未修改工作簿。请缩小操作范围。"));
@@ -377,21 +392,21 @@ public sealed partial class DocumentSession : IDisposable
             CheckRevision(expectedRevision);
             if (redo ? _redo.Count == 0 : _undo.Count == 0) return new(false, _snapshot.Revision);
             var before = _snapshot;
-            var entry = redo ? _redo.Pop() : _undo.Last!.Value;
-            if (!redo) _undo.RemoveLast();
+            var entry = redo ? _redo.Peek() : _undo.Last!.Value;
             // Script text has its own editor history. Cell undo never reverts source or grants execution.
             var frame = redo ? entry.End : entry.Start;
-            var restored = frame.Stored.WithScriptModules(before.ScriptModules)
+            var restored = (entry.Formatting?.Restore(frame.Stored, before, redo) ?? frame.Stored).WithScriptModules(before.ScriptModules)
                 .WithRevision(checked(before.Revision + 1));
             // Presentation history must use the current caches, not historical results that
             // may predate a script change, a failed calculation or a newer manual calculation.
             _snapshot = entry.CalculationUnchanged
-                ? CarryCalculationRevision(RestoreCurrentCalculations(restored, before), before.Revision)
+                ? CarryCalculationRevision(entry.Formatting is null ? RestoreCurrentCalculations(restored, before) : restored, before.Revision)
                 : Invalidate(restored, frame);
             AdvanceCalculationGeneration();
-            if (redo) _undo.AddLast(entry); else _redo.Push(entry);
+            if (redo) { _redo.Pop(); _undo.AddLast(entry); }
+            else { _undo.RemoveLast(); _redo.Push(entry); }
             if (!entry.CalculationUnchanged) _diagnostics = [];
-            change = new(_snapshot.Revision, ActualChanges(before, _snapshot, entry.Changes), entry.StructureChanged, IsUndoOrRedo: true)
+            change = new(_snapshot.Revision, ActualChanges(before, _snapshot, entry.Addresses), entry.StructureChanged, IsUndoOrRedo: true)
             { CalculationUnchanged = entry.CalculationUnchanged };
             QueueChangeEvents(before, _snapshot, change.Cells, history: true);
             QueueNotification(change);
@@ -461,7 +476,7 @@ public sealed partial class DocumentSession : IDisposable
             AppendConsole(_diagnostics);
             AdvanceCalculationGeneration(); // A completed request is single-use.
             // Keep the latest result for redo, without changing any input revision or execution permission.
-            if (_undo.Last is { } last && last.Value.After.Revision == _snapshot.Revision)
+            if (_undo.Last is { } last && last.Value.Formatting is null && last.Value.After.Revision == _snapshot.Revision)
             {
                 _historyBytes -= last.Value.Bytes;
                 last.Value = last.Value with { End = HistoryFrame.Capture(_snapshot, last.Value.Start) };
@@ -642,9 +657,12 @@ public sealed partial class DocumentSession : IDisposable
     }
 
     private static ImmutableArray<CellChange> ActualChanges(WorkbookSnapshot before, WorkbookSnapshot after, ImmutableArray<CellChange> changes) =>
-        changes.Select(change => new CellChange(change.Address,
-            before.Sheets.FirstOrDefault(s => s.Id == change.Address.SheetId)?.GetCell(change.Address.Row, change.Address.Column),
-            after.Sheets.FirstOrDefault(s => s.Id == change.Address.SheetId)?.GetCell(change.Address.Row, change.Address.Column))).ToImmutableArray();
+        ActualChanges(before, after, changes.Select(c => c.Address));
+
+    private static ImmutableArray<CellChange> ActualChanges(WorkbookSnapshot before, WorkbookSnapshot after, IEnumerable<CellAddress> addresses) =>
+        addresses.Select(a => new CellChange(a,
+            before.Sheets.FirstOrDefault(s => s.Id == a.SheetId)?.GetCell(a.Row, a.Column),
+            after.Sheets.FirstOrDefault(s => s.Id == a.SheetId)?.GetCell(a.Row, a.Column))).ToImmutableArray();
 
     private void CheckRevision(long? expected)
     {
@@ -740,8 +758,10 @@ public sealed partial class DocumentSession : IDisposable
         public WorkbookSnapshot After => End.Stored;
         public long StandaloneBytes => Bytes + Start.FullBytes - Start.AddedBytes;
         public bool IsCellPaste { get; init; }
+        public FormattingHistory? Formatting { get; init; }
+        public IEnumerable<CellAddress> Addresses => Formatting?.Addresses(Before) ?? Changes.Select(c => c.Address);
         // Unchanged immutable input and metadata are shared. Count changed payloads and copied formula caches.
-        public long Bytes => 1024L + Changes.Sum(change => Estimate(change.Before) + Estimate(change.After) + 256L)
+        public long Bytes => 1024L + (Formatting?.Bytes ?? Changes.Sum(change => Estimate(change.Before) + Estimate(change.After) + 256L))
             + Start.AddedBytes + End.AddedBytes
             + After.LocalStorage.HistoryBytesFrom(Before.LocalStorage)
             + (ReferenceEquals(Before.PackageFiles, After.PackageFiles) ? 0 : Before.PackageFiles.Bytes + After.PackageFiles.Bytes)
@@ -749,11 +769,20 @@ public sealed partial class DocumentSession : IDisposable
             + Before.DefinedNames.Sum(n => 128L + 2L * (n.Name.Length + n.Formula.Length + n.Comment.Length))
             + After.DefinedNames.Sum(n => 128L + 2L * (n.Name.Length + n.Formula.Length + n.Comment.Length))
             + RemovedSheetMetadata(Before, After) + RemovedSheetMetadata(After, Before)
+            + ChangedRangeStyles(Before, After) + ChangedRangeStyles(After, Before)
             + ChangedDataMetadata(Before, After) + ChangedDataMetadata(After, Before)
             + ChangedPresentationMetadata(Before, After) + ChangedPresentationMetadata(After, Before)
             + (StructureChanged ? 512L * Math.Abs(After.Sheets.Length - Before.Sheets.Length) : 0);
+        private static long ChangedRangeStyles(WorkbookSnapshot from, WorkbookSnapshot to) => from.Sheets
+            .Where(s => !s.Data.RangeStyles.IsEmpty &&
+                s.Data.RangeStyles != (to.Sheets.FirstOrDefault(other => other.Id == s.Id)?.Data.RangeStyles ?? default))
+            .Sum(s => RangeStyleIndex.For(s.Data.RangeStyles).Bytes);
         private static long ChangedDataMetadata(WorkbookSnapshot from, WorkbookSnapshot to) => from.Sheets
-            .Where(s => !ReferenceEquals(s.Data, to.Sheets.FirstOrDefault(other => other.Id == s.Id)?.Data))
+            .Where(s =>
+            {
+                var other = to.Sheets.FirstOrDefault(sheet => sheet.Id == s.Id)?.Data;
+                return !ReferenceEquals(s.Data, other) && (other is null || (s.Data with { RangeStyles = other.RangeStyles }) != other);
+            })
             .Sum(s => 128L + 96L * s.Data.ExcelColumnBands.Length + 64L * s.Data.IgnoredErrors.Length + 2L * (s.Data.PhoneticProperties?.FontXml.Length ?? 0) + s.Data.ThreadComments.Sum(c => 256L + 2L * (c.Content.Length + c.Author.Length + (c.UserId?.Length ?? 0) + (c.ProviderId?.Length ?? 0))) + s.Data.Pivots.Sum(p => p.EstimatedBytes) + s.Data.Charts.Sum(c => c.EstimatedBytes) + s.Data.Validations.Sum(v => v.EstimatedBytes) + s.Data.ConditionalFormats.Sum(v => v.EstimatedBytes) + (s.Data.Filter?.Columns.Values.Sum(c => 256L + c.DateGroups.Length * 64L + (c.Values?.Sum(v => 32L + v.Length * 2L) ?? 0) +
                 ((c.First?.Operand.Length ?? 0) + (c.Second?.Operand.Length ?? 0)) * 2L) ?? 0) +
                 (s.Data.Sort?.Keys.Sum(k => 128L + k.CustomOrder.Sum(v => 32L + v.Length * 2L)) ?? 0) +

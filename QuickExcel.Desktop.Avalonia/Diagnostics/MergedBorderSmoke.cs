@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using QuickExcel.Core;
 using QuickExcel.Domain;
 using QuickExcel.Storage;
 using SkiaSharp;
@@ -60,6 +61,32 @@ public sealed partial class MainWindow
                     _ => line.Any(p => p.Blue > 200 && p.Red < 80 && p.Green < 80)
                 }, $"Merged side {side}, segment {index} retains its own stroke/gap (frozen/scrolling={frozen})");
             }
+        }
+        _workspace.New(); ShowBook();
+        var id = Document.Snapshot.ActiveSheetId;
+        await ExecuteAsync(new SetCellsCommand([new(new(id, 4, 4), CellContent.FromLiteral(CellValue.FromNumber(1)))]));
+        foreach (var (label, range) in new (string, CellRectangle)[]
+        {
+            ("rectangle", new(1, 1, 3, 3)), ("column", new(0, 2, WorkbookLimits.MaxRows - 1, 2)),
+            ("row", new(2, 0, 2, WorkbookLimits.MaxColumns - 1)),
+            ("sheet", new(0, 0, WorkbookLimits.MaxRows - 1, WorkbookLimits.MaxColumns - 1))
+        })
+        {
+            await ExecuteAsync(new FormatRangesCommand(id, [range], new(FillColor: "FF00FF00"),
+                CellBorders.Preset(BorderPreset.All, 5, "FFFF0000")));
+            _grid.Select(new(0, 0));
+            using var pixels = await Capture("inherited-" + label);
+            var bounds = _grid.GetCellBounds(new(2, 2))!.Value;
+            var fill = pixels.GetPixel((int)bounds.Center.X, (int)bounds.Center.Y);
+            var edge = Enumerable.Range(-2, 5).Select(dx => pixels.GetPixel((int)bounds.Left + dx, (int)bounds.Center.Y));
+            check(fill.Green > 200 && fill.Blue < 80 && fill.Red < 80 && edge.Any(p => p.Red > 200 && p.Green < 80 && p.Blue < 80),
+                $"Grid draws the inherited {label} fill and border on a blank cell");
+            var snapshot = Document.Snapshot;
+            var print = new QuickExcel.Rendering.PrintJob(snapshot, snapshot.GetSheet(id), "sample.xlsx", DateTime.Today, []);
+            check(print.Sheet.GetCell(2, 2) is null && print.Layout.Pages.Length == 1 &&
+                print.Cell(2, 2, default).Text.Style is { FillColor: "FF00FF00", LeftBorder: 5, LeftBorderColor: "FFFF0000" },
+                $"Print preview includes inherited {label} styles without expanding the page to the entire sheet");
+            await History(false);
         }
         // Optional local reproduction is copied to the isolated evidence directory;
         // regular smoke runs depend only on the generated fixture above.

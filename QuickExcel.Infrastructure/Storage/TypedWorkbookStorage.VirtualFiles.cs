@@ -44,6 +44,7 @@ public sealed partial class TypedWorkbookStorage
             reference["sha256"] = Hash(Required(parts, name));
         }
         Refresh(manifest["workbook"]!);
+        if (manifest["rangeStyles"] is { } rangeStyles) Refresh(rangeStyles);
         // Metadata and script sources are interpreted by the same strict importer used for opening files.
         var scriptMap = manifest["scripts"]!["modules"]!.AsObject();
         var modules = new ScriptModuleSet(scriptMap.Select(p => new KeyValuePair<string, ScriptModule>(p.Key,

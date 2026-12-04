@@ -134,7 +134,7 @@ public sealed class FillCommandTests
         session.Execute(new SetCellsCommand([new(new(id, 8, 0), CellContent.FromLiteral(CellValue.FromNumber(2958465)))])); before = session.Snapshot;
         Assert.Throws<ArgumentException>(() => session.Execute(new FillSeriesCommand(id, new(8, 0, 10, 0), CellSeriesKind.Days, 1))); Assert.Same(before, session.Snapshot);
         Assert.Throws<ArgumentException>(() => session.Execute(new FillSeriesCommand(id, new(8, 0, 10, 0), CellSeriesKind.Months, .5))); Assert.Same(before, session.Snapshot);
-        Assert.Throws<ArgumentException>(() => new ClearCellFormatsCommand(Enumerable.Repeat(new CellAddress(id, 0, 0), 20001)));
+        Assert.Throws<ArgumentException>(() => new ClearCellFormatsCommand(Enumerable.Repeat(new CellAddress(id, 0, 0), WorkbookLimits.MaxCells + 1)));
     }
     private static void EqualContent(WorksheetSnapshot expected, WorksheetSnapshot actual) =>
         Assert.Equal(expected.Cells.ToDictionary(p => p.Key, p => p.Value.Content), actual.Cells.ToDictionary(p => p.Key, p => p.Value.Content));

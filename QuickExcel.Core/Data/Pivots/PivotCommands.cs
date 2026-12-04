@@ -73,7 +73,7 @@ internal static class PivotSafety
 {
     public static void ValidateEdit(WorkbookSnapshot before,WorkbookSnapshot after,DocumentCommand command,bool structure)
     {
-        if (!ReferenceEquals(before,after) && command is not SetCellStyleCommand && PivotReport.HasUnmodeledDefinitions(before))
+        if (!ReferenceEquals(before,after) && command is not (SetCellStyleCommand or FormatRangesCommand) && PivotReport.HasUnmodeledDefinitions(before))
             throw new NotSupportedException(MessageText.Get("工作簿含未建模的透视定义，无法验证结果与来源范围；保留原包，内容编辑未应用。可明确导出已有结果值副本。"));
         if (command is CreatePivotCommand or RefreshPivotCommand or RemovePivotCommand) return;
         if (!before.Sheets.Any(s=>!s.Data.Pivots.IsEmpty)) return;

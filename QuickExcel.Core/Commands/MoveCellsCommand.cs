@@ -122,6 +122,7 @@ public sealed class MoveCellsCommand(SheetId sourceSheet, CellPosition first, Ce
             var from = sheet.Id == sourceSheet;
             var to = sheet.Id == destinationSheet;
             if (!from && !to) return sheet;
+            var styledSheet = MoveRangeStyles(sheet, source, output, from, to);
             var cells = sheet.Cells.ToBuilder();
             foreach (var p in sheet.Cells.Keys)
                 if (from && _source.Contains(p.Row, p.Column) || to && output.Contains(p.Row, p.Column)) cells.Remove(p);
@@ -133,7 +134,7 @@ public sealed class MoveCellsCommand(SheetId sourceSheet, CellPosition first, Ce
                     cells[new(p.Row + _rows, p.Column + _columns)] = !sameSheet && cell.Content.Kind == CellContentKind.Formula
                         ? new(cell.Content.WithFormula(InTargetContext(cell.Content.FormulaText))) : cell;
                 }
-                MoveInheritedBlankStyles(source, target, output, cells);
+                MoveInheritedBlankStyles(source, styledSheet, output, cells);
             }
             var merges = sheet.MergedCells.Where(text =>
             {
@@ -145,11 +146,29 @@ public sealed class MoveCellsCommand(SheetId sourceSheet, CellPosition first, Ce
             var ignored = from ? IgnoredErrorRanges.Replace(sheet.Data.IgnoredErrors, _source) : sheet.Data.IgnoredErrors;
             if (to) ignored = IgnoredErrorRanges.Replace(ignored, output,
                 IgnoredErrorRanges.Clip(captured.Data.IgnoredErrors, _source).Select(e => e with { Range = e.Range.Offset(_rows, _columns) }));
-            var data = sheet.Data with { Tables = (to ? remaining.Concat(tables) : remaining).ToImmutableArray(), IgnoredErrors = ignored };
+            var data = styledSheet.Data with { Tables = (to ? remaining.Concat(tables) : remaining).ToImmutableArray(), IgnoredErrors = ignored };
             return new WorksheetSnapshot(sheet.Id, sheet.Name, cells, sheet.Rows, sheet.Columns, merges, sheet.Images, sheet.ShowGridLines,
                 sheet.DefaultRowHeight, sheet.TabColor, sheet.View, sheet.Visibility, sheet.Printing, sheet.Annotations, data);
         }));
         return StructureEdits.Draft(snapshot, result);
+    }
+
+    private WorksheetSnapshot MoveRangeStyles(WorksheetSnapshot sheet, WorksheetSnapshot source, CellRectangle output, bool from, bool to)
+    {
+        static IEnumerable<RangeStyle> Exclude(IEnumerable<RangeStyle> styles, CellRectangle area) =>
+            styles.SelectMany(s => IgnoredErrorRanges.Subtract(s.Range, area).Select(r => s with { Range = r }));
+
+        if (source.Data.RangeStyles.IsEmpty && sheet.Data.RangeStyles.IsEmpty) return sheet;
+        IEnumerable<RangeStyle> remaining = sheet.Data.RangeStyles;
+        if (from) remaining = Exclude(remaining, _source);
+        if (to)
+        {
+            var moved = source.Data.RangeStyles.Where(s => ValidationSafety.Overlaps(s.Range, _source))
+                .Select(s => s with { Range = IgnoredErrorRanges.Intersection(s.Range, _source).Offset(_rows, _columns) });
+            remaining = Exclude(remaining, output).Concat(moved);
+        }
+        var result = remaining.Take(WorkbookLimits.MaxRangeStyles + 1).ToImmutableArray();
+        return result.SequenceEqual(sheet.Data.RangeStyles) ? sheet : sheet.WithData(sheet.Data with { RangeStyles = result });
     }
 
     private WorksheetTable MoveTable(WorksheetTable table, Func<string, string> inTargetContext)

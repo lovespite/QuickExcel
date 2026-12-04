@@ -205,6 +205,13 @@ public sealed class WorksheetSnapshot
         Printing = printing ?? new(); Printing.Validate();
         Annotations = annotations ?? new();
         Data = data ?? new();
+        if (Data.RangeStyles.IsDefault || !Data.RangeStyles.IsEmpty)
+        {
+            _rangeStyles = RangeStyleIndex.For(Data.RangeStyles);
+            MaxCellStyleId = Math.Max(MaxCellStyleId, _rangeStyles.MaximumId);
+            UsedRowCount = Math.Max(UsedRowCount, _rangeStyles.UsedRowCount);
+            UsedColumnCount = Math.Max(UsedColumnCount, _rangeStyles.UsedColumnCount);
+        }
         var previousColumn = WorkbookLimits.MaxColumns;
         foreach (var band in Data.ExcelColumnBands)
         {
@@ -299,7 +306,7 @@ public sealed class WorksheetSnapshot
     public WorksheetPrinting Printing { get; }
     public WorksheetAnnotations Annotations { get; }
     public WorksheetData Data { get; }
-    /// <summary>The last stored cell's zero-based row plus one; row metadata does not allocate cells.</summary>
+    /// <summary>Extent of stored cells, attachments and bounded formats. Axis defaults do not extend it.</summary>
     public int UsedRowCount { get; }
     public int UsedColumnCount { get; }
 
@@ -315,9 +322,16 @@ public sealed class WorksheetSnapshot
         if (GetCell(row, column) is { } cell) return cell.Content.StyleId;
         return GetInheritedStyleId(row, column);
     }
-    public int GetInheritedStyleId(int row, int column)
+    private readonly RangeStyleIndex? _rangeStyles;
+    public int? GetRangeStyleId(int row, int column)
     {
         WorkbookLimits.ValidatePosition(row, column);
+        return _rangeStyles?.Find(row, column);
+    }
+
+    public int GetInheritedStyleId(int row, int column)
+    {
+        if (GetRangeStyleId(row, column) is { } rangeStyle) return rangeStyle;
         if (Rows.TryGetValue(row, out var metadata) && metadata.ApplyStyle) return metadata.StyleId;
         return Columns.GetValueOrDefault(column)?.StyleId ?? 0;
     }

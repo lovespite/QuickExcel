@@ -55,7 +55,7 @@ public sealed partial class TypedWorkbookStorage : IPortableWorkbookStorage
                 && c.State is CalculationState.Fresh or CalculationState.Error ? c : null;
             return new CellSnapshot(CellContent.FromFormula(formula, cell.Content.StyleId, cell.Content.DynamicArray), cache);
         }))).ToArray();
-        var exported = snapshot.WithDefinedNames([]).WithSheets(sheets);
+        var exported = XlsxRangeStyles.Project(snapshot.WithDefinedNames([]).WithSheets(sheets), CancellationToken.None);
         var bytes = TypedWorkbookXml.Write(exported, false, CancellationToken.None);
         AtomicWrite(path, bytes, temp =>
         {

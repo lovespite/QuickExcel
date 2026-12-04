@@ -6,7 +6,7 @@ namespace QuickExcel.Core;
 internal static class DataStructure
 {
     internal static WorksheetData Axis(WorksheetData data, SheetAxis axis, Func<int, int?> position,
-        Func<int, int, (int Start, int End)?> interval)
+        Func<int, int, (int Start, int End)?> interval, ImmutableArray<RangeStyle> shiftedStyles = default)
     {
         CellRectangle? Range(CellRectangle range)
         {
@@ -62,6 +62,18 @@ internal static class DataStructure
             .Where(p => p.Ranges.Length > 0).Select(p => p.Rule.WithRanges(p.Ranges)).ToImmutableArray();
         var ignoredErrors = data.IgnoredErrors.Select(e => (Rule: e, Range: Range(e.Range)))
             .Where(p => p.Range is not null).Select(p => p.Rule with { Range = p.Range!.Value }).ToImmutableArray();
-        return data with { Filter = filter, Sort = sort, Tables = tables.ToImmutableArray(), ConditionalFormats = conditional, IgnoredErrors = ignoredErrors };
+        if (shiftedStyles.IsDefault)
+        {
+            var styles = ImmutableArray.CreateBuilder<RangeStyle>();
+            foreach (var style in data.RangeStyles)
+            {
+                var fullAxis = axis == SheetAxis.Row ? style.Range.Rows == WorkbookLimits.MaxRows : style.Range.Columns == WorkbookLimits.MaxColumns;
+                if (fullAxis) styles.Add(style);
+                else if (Range(style.Range) is { } mapped) styles.Add(style with { Range = mapped });
+            }
+            shiftedStyles = styles.SequenceEqual(data.RangeStyles) ? data.RangeStyles : styles.ToImmutable();
+        }
+        return data with { Filter = filter, Sort = sort, Tables = tables.ToImmutableArray(), ConditionalFormats = conditional, IgnoredErrors = ignoredErrors,
+            RangeStyles = shiftedStyles };
     }
 }

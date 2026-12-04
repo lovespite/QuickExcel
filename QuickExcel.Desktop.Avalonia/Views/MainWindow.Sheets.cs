@@ -231,9 +231,11 @@ public sealed partial class MainWindow
     private async Task ProtectCellsAsync()
     {
         if (!await CommitEditorsAsync()) return;
-        var range = SelectedRange(); var revision = Document.Snapshot.Revision; var style = CurrentStyle;
+        var snapshot = Document.Snapshot; var ranges = FormatRanges(); var style = CurrentStyle; var session = Document.Session.SessionId;
         var dialog = new FieldsDialog(UiText.Get("单元格保护")).Check("locked", UiText.Get("锁定"), style.Locked).Check("hidden", UiText.Get("隐藏公式"), style.FormulaHidden)
             .Note(UiText.Get("这些限制在工作表保护启用后生效。"));
-        if (await dialog.ShowAsync(this)) await ExecuteAsync(new SetCellProtectionCommand(Document.Snapshot.ActiveSheetId, Rectangle(range), dialog.Boolean("locked"), dialog.Boolean("hidden")), revision);
+        if (!await dialog.ShowAsync(this)) return;
+        if (session != Document.Session.SessionId) throw new InvalidOperationException(UiText.Get("工作簿已切换，请重新设置格式。"));
+        await ExecuteAsync(new FormatRangesCommand(snapshot.ActiveSheetId, ranges, new(Locked: dialog.Boolean("locked"), FormulaHidden: dialog.Boolean("hidden"))), snapshot.Revision);
     }
 }

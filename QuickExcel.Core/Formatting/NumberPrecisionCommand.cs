@@ -3,15 +3,15 @@ using QuickExcel.Domain;
 
 namespace QuickExcel.Core;
 
-public sealed class AdjustDecimalPlacesCommand : DocumentCommand
+public sealed class AdjustDecimalPlacesCommand : DocumentCommand, ICellFormattingCommand
 {
-    private readonly ImmutableArray<CellAddress> _addresses;
+    int ICellFormattingCommand.TargetCount => _addresses.Length;
+    private readonly CellAddress[] _addresses;
     private readonly int _delta;
     public AdjustDecimalPlacesCommand(IEnumerable<CellAddress> addresses, int delta)
     {
         if (delta is not (1 or -1)) throw new ArgumentOutOfRangeException(nameof(delta));
-        _addresses = addresses.Take(20_001).ToImmutableArray(); _delta = delta;
-        if (_addresses.Length > 20_000) throw new ArgumentException("小数位编辑上限为 20,000 格。");
+        _addresses = ICellFormattingCommand.Capture(addresses); _delta = delta;
     }
     internal override CommandDraft Prepare(WorkbookSnapshot snapshot)
     {

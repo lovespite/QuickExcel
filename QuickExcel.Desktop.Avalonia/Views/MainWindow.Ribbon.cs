@@ -134,17 +134,18 @@ public sealed partial class MainWindow
         finally { _updatingRibbon = false; }
         RefreshScriptActions();
     }
-    private CellAddress[] VisibleAddresses()
+    private CellRectangle[] FormatRanges()
     {
+        if (_grid.SelectedDrawingObject is not null) throw new InvalidOperationException(UiText.Get("此操作需要单元格选区；请先取消对象选择。"));
         var snapshot = Document.Snapshot; var view = CurrentView; view.RequireCurrentFilter(snapshot);
-        return SelectedAddresses().Where(p => !view.IsFilteredOut(snapshot, SheetIndex, p.Row)).ToArray();
+        return SelectionPlanning.FormatRanges(_grid.SelectionRanges.Select(Rectangle), view.FilteredRows);
     }
     private async Task ApplyStyleAsync(CellStylePatch patch)
-    { if (await CommitEditorsAsync()) await ExecuteAsync(new SetCellStyleCommand(VisibleAddresses(), patch)); }
+    { if (await CommitEditorsAsync()) await ExecuteAsync(new FormatRangesCommand(Document.Snapshot.ActiveSheetId, FormatRanges(), patch)); }
     private async Task PrecisionAsync(int delta)
-    { if (await CommitEditorsAsync()) await ExecuteAsync(new AdjustDecimalPlacesCommand(VisibleAddresses(), delta)); }
+    { if (await CommitEditorsAsync()) await ExecuteAsync(new FormatRangesCommand(Document.Snapshot.ActiveSheetId, FormatRanges(), precision: delta)); }
     private async Task ClearFormatsAsync()
-    { if (await CommitEditorsAsync()) await ExecuteAsync(new ClearCellFormatsCommand(VisibleAddresses())); }
+    { if (await CommitEditorsAsync()) await ExecuteAsync(new FormatRangesCommand(Document.Snapshot.ActiveSheetId, FormatRanges(), clear: true)); }
     private async Task MergeAsync(bool remove)
     {
         if (!await CommitEditorsAsync()) return;
@@ -163,13 +164,19 @@ public sealed partial class MainWindow
         }
         var brush = _formatBrush; _formatBrush = null;
         if (_formatBrushSession != Document.Session.SessionId) throw new InvalidOperationException(UiText.Get("原工作簿已关闭，请重新采样格式。"));
-        var range = SelectedRange(); RequireVisiblePaste(range);
-        await ExecuteAsync(new PasteCellsCommand(brush, snapshot.ActiveSheetId, Rectangle(range), brush.Revision, CellPasteMode.Formats), brush.Revision);
+        if (brush.HasConditionalFormats)
+            throw new NotSupportedException(UiText.Get("完整/格式粘贴涉及条件格式，尚不能复制或拆分其作用范围；可明确选择只贴值或公式，规则可在条件格式管理器中编辑。"));
+        if (brush.Cells[0].Content.RichText is not null)
+            throw new NotSupportedException(UiText.Get("富文本分段格式不能通过只贴格式准确映射；请先明确转换为普通文本，整批操作未应用。"));
+        if (snapshot.Revision != brush.Revision) throw new InvalidOperationException(UiText.Get("文档已发生变化，请重新提交操作。"));
+        await ExecuteAsync(new FormatRangesCommand(snapshot.ActiveSheetId, FormatRanges(), replace: snapshot.Styles[brush.Cells[0].Content.StyleId]), brush.Revision);
     }
     private async Task FlattenRichTextAsync()
     {
         if (!await CommitEditorsAsync()) return;
-        var revision = Document.Snapshot.Revision; var addresses = VisibleAddresses();
+        var snapshot = Document.Snapshot; var view = CurrentView; view.RequireCurrentFilter(snapshot);
+        var revision = snapshot.Revision;
+        var addresses = SelectedAddresses().Where(p => !view.IsFilteredOut(snapshot, SheetIndex, p.Row)).ToArray();
         if (await Dialogs.Confirm(this, UiText.Get("转换为普通文本"), UiText.Get("将移除选中单元格的分段字体格式，保留文字内容。可撤销。")))
             await ExecuteAsync(new FlattenRichTextCommand(addresses), revision);
     }

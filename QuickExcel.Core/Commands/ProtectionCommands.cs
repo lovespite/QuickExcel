@@ -13,32 +13,11 @@ public sealed class SetProtectionCommand(SheetId sheetId, WorksheetProtection? p
     }
 }
 
-public sealed class SetCellProtectionCommand(SheetId sheetId, CellRectangle range, bool locked, bool hidden = false) : DocumentCommand
+public sealed class SetCellProtectionCommand(SheetId sheetId, CellRectangle range, bool locked, bool hidden = false)
+    : DocumentCommand
 {
-    internal override CommandDraft Prepare(WorkbookSnapshot snapshot)
-    {
-        if (range.Count > 20_000) throw new ArgumentException(MessageText.Get("单次保护格式最多 20,000 格。"));
-        var sheet = snapshot.GetSheet(sheetId);
-        if (sheet.Data.Protection?.Sheet == true) throw new InvalidOperationException(MessageText.Get("请先取消工作表保护再设置锁定属性。"));
-        var styles = snapshot.Styles.ToBuilder(); var cells = sheet.Cells.ToBuilder(); var changes = new List<CellChange>(); var map = new Dictionary<int, int>();
-        for (var r = range.Top; r <= range.Bottom; r++)
-        for (var c = range.Left; c <= range.Right; c++)
-        {
-            var id = sheet.GetStyleId(r, c); var before = sheet.GetCell(r, c);
-            if (!map.TryGetValue(id, out var next))
-            {
-                var style = styles[id] with { Locked = locked, FormulaHidden = hidden }; next = styles.IndexOf(style);
-                if (next < 0) { next = styles.Count; styles.Add(style); } map[id] = next;
-            }
-            if (id == next) continue;
-            var after = new CellSnapshot((before?.Content ?? CellContent.FromLiteral(CellValue.Blank)).WithStyle(next), before?.Calculation);
-            cells[new(r, c)] = after; changes.Add(new(new(sheetId, r, c), before, after));
-        }
-        if (changes.Count == 0) return new(snapshot, [], false);
-        var styled = new WorkbookSnapshot(snapshot.DocumentId, snapshot.Revision, snapshot.DateSystem, snapshot.Sheets, snapshot.ScriptSource,
-            styles, snapshot.ScriptModules, snapshot.FileState, snapshot.DefinedNames, snapshot.ActiveSheetId, snapshot.Window, snapshot.TextCompatibilityVersion, snapshot.PackageFiles, snapshot.LocalStorage);
-        return new(styled.WithSheets(snapshot.Sheets.Select(s => s.Id == sheetId ? s.WithCells(cells.ToImmutable()) : s)), [.. changes], false, CalculationUnchanged: true);
-    }
+    internal override CommandDraft Prepare(WorkbookSnapshot snapshot) =>
+        new FormatRangesCommand(sheetId, [range], new(Locked: locked, FormulaHidden: hidden)).Prepare(snapshot);
 }
 
 public static class ProtectionSafety
@@ -69,6 +48,10 @@ public static class ProtectionSafety
                 if (deletion)
                 {
                     var shiftCommand = (ShiftAxisCommand)command;
+                    var deleted = axis == SheetAxis.Row
+                        ? new CellRectangle(shiftCommand.Index, 0, shiftCommand.Index + shiftCommand.Count - 1, WorkbookLimits.MaxColumns - 1)
+                        : new CellRectangle(0, shiftCommand.Index, WorkbookLimits.MaxRows - 1, shiftCommand.Index + shiftCommand.Count - 1);
+                    if (old.Data.RangeStyles.Any(s => before.Styles[s.StyleId].Locked && ValidationSafety.Overlaps(s.Range, deleted))) Reject();
                     // Sparse cells are insufficient: blank locked cells also prevent deletion.
                     if (axis == SheetAxis.Row && Enumerable.Range(shiftCommand.Index, shiftCommand.Count).Any(r => before.Styles[old.Rows.GetValueOrDefault(r)?.StyleId ?? 0].Locked) ||
                         axis == SheetAxis.Column && Enumerable.Range(shiftCommand.Index, shiftCommand.Count).Any(c => before.Styles[old.Columns.GetValueOrDefault(c)?.StyleId ?? 0].Locked)) Reject();
@@ -79,6 +62,10 @@ public static class ProtectionSafety
             }
             else
             {
+                // The range formatter checks each inherited protection pair when
+                // deriving replacement styles. No other edit can change that map.
+                if (old.Data.RangeStyles != next.Data.RangeStyles && !old.Data.RangeStyles.SequenceEqual(next.Data.RangeStyles) &&
+                    (p.FormatCells || command is not FormatRangesCommand)) Reject();
                 if (p.FormatRows && !old.Rows.OrderBy(k => k.Key).SequenceEqual(next.Rows.OrderBy(k => k.Key))) Reject();
                 if (p.FormatColumns && !old.Columns.OrderBy(k => k.Key).SequenceEqual(next.Columns.OrderBy(k => k.Key))) Reject();
                 if (old.DefaultRowHeight != next.DefaultRowHeight && p.FormatRows || old.Data.DefaultColumnWidth != next.Data.DefaultColumnWidth && p.FormatColumns) Reject();

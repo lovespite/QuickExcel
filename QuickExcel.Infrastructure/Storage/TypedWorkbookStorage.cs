@@ -59,6 +59,7 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
         var declaredPivots = false;
         var declaredStrict = false;
         var declaredThreads = false;
+        byte[]? rangeStyles = null;
         JsonDocument? manifest = null, state = null;
         try
         {
@@ -92,7 +93,7 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
                     declaredPivots = features.Contains("worksheet-pivots");
                     declaredStrict = features.Contains("strict-ooxml");
                     declaredThreads = features.Contains("preserved-threaded-comments");
-                    if (features.Distinct().Count() != features.Length || Features.Except(features).Any() || features.Except(Features.Concat([ScriptCompilationCache.Feature, "script-storage", "strict-ooxml", "preserved-threaded-comments", "worksheet-pivots", "dynamic-arrays", "typescript-sources", "virtual-files", "script-actions", "script-signatures", "workbook-views", "worksheet-printing", "preserved-formulas", "cell-text-annotations", "worksheet-data", "worksheet-tables", "worksheet-validation", "worksheet-conditional-formatting", "worksheet-outline", "text-compatibility-v2", "extended-cell-errors", "drawing-anchors", "drawing-transforms", "worksheet-protection", "worksheet-charts", "worksheet-charts-v2", "chart-filters", "worksheet-default-width", "worksheet-excel-metadata", "extended-capacity"])).Any() ||
+                    if (features.Distinct().Count() != features.Length || Features.Except(features).Any() || features.Except(Features.Concat([RangeStylePackage.Feature, ScriptCompilationCache.Feature, "script-storage", "strict-ooxml", "preserved-threaded-comments", "worksheet-pivots", "dynamic-arrays", "typescript-sources", "virtual-files", "script-actions", "script-signatures", "workbook-views", "worksheet-printing", "preserved-formulas", "cell-text-annotations", "worksheet-data", "worksheet-tables", "worksheet-validation", "worksheet-conditional-formatting", "worksheet-outline", "text-compatibility-v2", "extended-cell-errors", "drawing-anchors", "drawing-transforms", "worksheet-protection", "worksheet-charts", "worksheet-charts-v2", "chart-filters", "worksheet-default-width", "worksheet-excel-metadata", "extended-capacity"])).Any() ||
                         features.Contains("script-actions") && scriptApiVersion < 2)
                         throw new InvalidDataException(MessageText.Get("XLSQ 缺少必要能力或包含未知必需能力。"));
                     var referenced = new HashSet<string>(StringComparer.Ordinal) { "manifest.json" };
@@ -107,6 +108,10 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
                         return content;
                     }
                     workbookBytes = Reference(Property(root, "workbook"), "workbook.xlsx");
+                    if (features.Contains(RangeStylePackage.Feature))
+                        rangeStyles = Reference(Property(root, "rangeStyles"), RangeStylePackage.Part);
+                    else if (root.TryGetProperty("rangeStyles", out _))
+                        throw new InvalidDataException("区域样式缺少必需能力声明。");
                     state = Json(Reference(Property(root, "state"), "state/document.json"), budget, 1024 * 1024);
                     var scripts = Property(root, "scripts");
                     var moduleList = new List<KeyValuePair<string, ScriptModule>>();
@@ -198,7 +203,9 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
                         throw new InvalidDataException(MessageText.Get("缓存修订来自未来状态。"));
                 }
             }
-            var read = TypedWorkbookXml.Read(workbookBytes, budget);
+            var rangeSheets = rangeStyles is null ? null : RangeStylePackage.Read(rangeStyles,
+                Array(state!.RootElement, "sheets").ToDictionary(b => Identity(String(b, "id")), b => String(b, "part")), budget);
+            var read = TypedWorkbookXml.Read(workbookBytes, budget, rangeSheets);
             var model = read.Snapshot;
             if (version == 2 && (model.TextCompatibilityVersion >= 2) != declaredTextVersion)
                 throw new InvalidDataException(MessageText.Get("文本计算兼容版本与必需能力不一致。"));
@@ -332,8 +339,11 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
         var unchanged = snapshot.FileState is { } state && ContentEquals(snapshot, state.OriginalModel);
         var issues = SaveIssues(snapshot);
         if (!discardUnsupported && issues.Count > 0) throw new WorkbookCompatibilityException(issues);
-        var preserve = unchanged && !discardUnsupported;
-        var workbook = preserve ? snapshot.FileState!.OriginalWorkbook.ToArray() : TypedWorkbookXml.Write(snapshot, false, cancellationToken, recoveryOverlay);
+        // A live vector model saved to XLSX has a projected workbook part with extra
+        // axis styles and blank cells. XLSQ stores those vectors separately.
+        var preserve = unchanged && !discardUnsupported &&
+            (!RangeStylePackage.Present(snapshot) || snapshot.FileState!.SourceFormatVersion == 2);
+        var workbook = preserve ? snapshot.FileState!.OriginalWorkbook.ToArray() : TypedWorkbookXml.Write(snapshot, false, cancellationToken, recoveryOverlay, rangeStylesInPackage: true);
         if (!preserve) XlsxMetadata.VerifyWritten(snapshot, workbook, cancellationToken);
         var parts = new Dictionary<string, byte[]> { ["workbook.xlsx"] = workbook };
         var sheetParts = preserve ? snapshot.FileState!.SheetParts.ToArray() : snapshot.Sheets.Select((_, i) => new WorkbookPartBinding((i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), $"xl/worksheets/sheet{i + 1}.xml")).ToArray();
@@ -377,7 +387,8 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
             .Concat(snapshot.Sheets.Any(s => !s.Data.ThreadComments.IsEmpty) || snapshot.FileState?.PreservedAttachments.Any(a => a.Feature == ExtendedObjectSafety.ThreadedComments) == true ? ["preserved-threaded-comments"] : [])
             .Concat(snapshot.Sheets.Any(s => s.Data.DefaultColumnWidth is not null) ? ["worksheet-default-width"] : [])
             .Concat(HasExcelMetadata(snapshot) ? ["worksheet-excel-metadata"] : [])
-            .Concat(snapshot.Styles.Length > 4096 || snapshot.Sheets.Any(s => s.UsedRowCount > 100_000 || s.UsedColumnCount > 1024 || s.Rows.Keys.Any(r => r >= 100_000) || s.Columns.Keys.Any(c => c >= 1024)) ? ["extended-capacity"] : [])
+            .Concat(snapshot.Styles.Length > 4096 || snapshot.Sheets.Any(s => s.UsedRowCount > 100_000 || s.UsedColumnCount > 1024 || s.Rows.Keys.Any(r => r >= 100_000) || s.Columns.Keys.Any(c => c >= 1024) ||
+                s.Data.RangeStyles.Any(v => v.Range.Bottom >= 100_000 || v.Range.Right >= 1024)) ? ["extended-capacity"] : [])
             .Concat(snapshot.Sheets.Any(s => s.Images.Any(i => i.Anchor.Rotation != 0) || s.Data.Charts.Any(c => c.Anchor.Rotation != 0)) ? ["drawing-transforms"] : [])
             .Concat(snapshot.Sheets.Any(s => s.Data.Charts.Any(c => c.Series.Any(series => series.IsFiltered || !series.HiddenPoints.IsEmpty))) ? ["chart-filters"] : [])
             .Concat(snapshot.Sheets.Any(s => !s.Data.Charts.IsEmpty) ? ["worksheet-charts", "worksheet-charts-v2"] : [])
@@ -414,6 +425,13 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
         }
         else { manifest.Remove("scriptCompilation"); manifest.Remove("scriptCompilationData"); }
         manifest["workbook"] = Merge(manifest["workbook"], Reference("workbook.xlsx")); manifest["state"] = Merge(manifest["state"], Reference("state/document.json"));
+        if (RangeStylePackage.Present(snapshot))
+        {
+            parts.Add(RangeStylePackage.Part, RangeStylePackage.Write(snapshot, cancellationToken));
+            manifest["rangeStyles"] = Reference(RangeStylePackage.Part);
+            manifest["requiredFeatures"]!.AsArray().Add((JsonNode?)JsonValue.Create(RangeStylePackage.Feature));
+        }
+        else manifest.Remove("rangeStyles");
         var modules = new JsonObject();
         foreach (var (id, module) in snapshot.ScriptModules.Modules.OrderBy(m => m.Key, StringComparer.Ordinal))
         {
@@ -500,6 +518,7 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
         if (!allowStaleCaches && snapshot.Sheets.Any(s=>s.Data.Pivots.Any(p=>p.Stale)))
             throw new InvalidOperationException(MessageText.Get("透视结果尚未刷新；请刷新或明确选择导出已有结果。"));
         if (!discardUnsupported && snapshot.FileState?.CompatibilityIssues.Length > 0) throw new WorkbookCompatibilityException(snapshot.FileState.CompatibilityIssues);
+        snapshot = XlsxRangeStyles.Project(snapshot, CancellationToken.None);
         var bytes = TypedWorkbookXml.Write(snapshot.WithDefinedNames([]), true, CancellationToken.None);
         PackageIO.AtomicWrite(path, bytes, temp =>
         {

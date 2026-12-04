@@ -37,6 +37,8 @@ public sealed class AxisClipboard
             extent = Math.Max(extent, row ? position.Column : position.Row);
         foreach (var merge in sheet.MergedCells.Select(CellRectangle.Parse).Where(m => ValidationSafety.Overlaps(m, full)))
             extent = Math.Max(extent, row ? merge.Right : merge.Bottom);
+        foreach (var style in sheet.Data.RangeStyles.Where(s => ValidationSafety.Overlaps(s.Range, full)))
+            extent = Math.Max(extent, row ? style.Range.Right : style.Range.Bottom);
         // Blank cells can still inherit formatting from the perpendicular axis.
         var styled = row ? sheet.Columns.Where(p => p.Value.StyleId != 0).Select(p => p.Key)
             : sheet.Rows.Where(p => p.Value.ApplyStyle == true).Select(p => p.Key);
@@ -81,9 +83,18 @@ public sealed class InsertCopiedAxisCommand(AxisClipboard source, SheetId sheetI
             else
             { var metadata = original.Columns.GetValueOrDefault(source.First + offset) ?? new(); columns[index + offset] = metadata with { Width = metadata.Width ?? original.Data.DefaultColumnWidth ?? 8.43 }; }
         }
+        var data = destination.Data;
+        if (!data.RangeStyles.IsEmpty)
+        {
+            var inserted = row ? new CellRectangle(index, 0, index + source.Count - 1, WorkbookLimits.MaxColumns - 1)
+                : new CellRectangle(0, index, WorkbookLimits.MaxRows - 1, index + source.Count - 1);
+            data = data with { RangeStyles = data.RangeStyles
+                .SelectMany(s => IgnoredErrorRanges.Subtract(s.Range, inserted).Select(r => s with { Range = r }))
+                .Take(WorkbookLimits.MaxRangeStyles + 1).ToImmutableArray() };
+        }
         destination = new(destination.Id, destination.Name, cells, rows, columns, destination.MergedCells, destination.Images,
             destination.ShowGridLines, destination.DefaultRowHeight, destination.TabColor, destination.View, destination.Visibility,
-            destination.Printing, destination.Annotations, destination.Data);
+            destination.Printing, destination.Annotations, data);
         shifted = shifted.WithSheets(shifted.Sheets.Select(s => s.Id == sheetId ? destination : s));
         var output = row ? new CellRectangle(index, 0, index + source.Count - 1, capture.Range.Right)
             : new CellRectangle(0, index, capture.Range.Bottom, index + source.Count - 1);

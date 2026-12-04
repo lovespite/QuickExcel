@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Presenters;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -134,6 +135,48 @@ public sealed partial class MainWindow
             var file = Path.Combine(directory, "borders.xlsx"); new Storage.TypedWorkbookStorage().Export(file, Document.Snapshot);
             var reopened = new Storage.TypedWorkbookStorage().Open(file); Check(reopened.Styles.Any(s => s.DiagonalUp && s.DiagonalDown && s.DiagonalBorder == 1), "Workspace sample saves and reopens with both diagonals");
             await RunMergedBorderSmokeAsync(directory, Check);
+
+            _workspace.New(); ShowBook(); await Layout(); sheet = Document.Snapshot.ActiveSheetId;
+            var value = CellContent.FromLiteral(CellValue.FromNumber(1));
+            await ExecuteAsync(new SetCellsCommand(
+                from row in Enumerable.Range(0, 201)
+                from col in Enumerable.Range(0, 100)
+                where row != 100 || col != 50
+                select new CellEdit(new(sheet, row, col), value)));
+            void SelectAll() => _grid.RaiseEvent(new KeyEventArgs
+                { RoutedEvent = KeyDownEvent, Source = _grid, Key = Key.A, KeyModifiers = KeyModifiers.Control });
+            SelectAll();
+            Check(Rectangle(SelectedRange()) == new CellRectangle(0, 0, WorkbookLimits.MaxRows - 1, WorkbookLimits.MaxColumns - 1),
+                "Ctrl+A selects the whole sheet");
+            await ApplyBordersAsync(CellBorders.Preset(BorderPreset.Outside));
+            var lastRow = WorkbookLimits.MaxRows - 1; var lastColumn = WorkbookLimits.MaxColumns - 1;
+            Check(Style(0, 0) is { TopBorder: 1, LeftBorder: 1 } && Style(lastRow, lastColumn) is { BottomBorder: 1, RightBorder: 1 } &&
+                Style(200, 99).BottomBorder == 0 && Style(99, 50).BottomBorder == 0,
+                "Select all outlines the actual sheet perimeter without internal seams");
+            SelectAll();
+            var outline = SelectionBorders(FormatRanges());
+            Check(outline.Take(4).All(s => s?.Style == 1) && outline.Skip(4).All(s => s?.Style == 0),
+                "Border dialog summarizes the full perimeter and interior");
+            await History(false);
+            Check(Style(0, 0).TopBorder == 0 && Style(lastRow, lastColumn).BottomBorder == 0, "One undo removes the entire outline");
+            SelectAll();
+            await ApplyStyleAsync(new(Bold: true));
+            Check(Style(0, 0).Bold && Style(100, 50).Bold && Style(200, 99).Bold && Style(lastRow, lastColumn).Bold &&
+                Document.Snapshot.Sheets[0].Cells.Count == 20_099, "Select all formats empty space without materializing blank cells");
+            await History(false);
+            Check(!Style(0, 0).Bold && !Style(200, 99).Bold && Document.Snapshot.Sheets[0].GetCell(100, 50) is null,
+                "One undo restores the original styles and sparse blank");
+            _grid.SelectRange(new(0, 0, 200, 99), new(0, 0));
+            await ApplyBordersAsync(CellBorders.Preset(BorderPreset.All));
+            Check(Style(100, 50).RightBorder == 1 && Style(200, 99).BottomBorder == 1 && Style(201, 99).BottomBorder == 0,
+                "A large explicit rectangle formats internal blanks and retains its own boundaries");
+            _grid.Select(new(100, 50)); await FormatBrushAsync();
+            SelectAll(); await FormatBrushAsync();
+            Check(Style(lastRow, lastColumn) is { TopBorder: 1, LeftBorder: 1, BottomBorder: 1, RightBorder: 1 },
+                "Format Painter copies a blank cell's inherited style across the whole sheet");
+            SelectAll(); await ClearFormatsAsync();
+            Check(Style(0, 0).TopBorder == 0 && Style(lastRow, lastColumn).BottomBorder == 0 &&
+                Document.Snapshot.Sheets[0].GetCell(0, 0)!.Value == CellValue.FromNumber(1), "Clearing sheet formats preserves data");
         }
         catch (Exception ex) { failure = ex; }
         await File.WriteAllTextAsync(Path.Combine(directory, "result.json"), JsonSerializer.Serialize(new { passed = failure is null, checks, error = failure?.ToString() }, new JsonSerializerOptions { WriteIndented = true }));

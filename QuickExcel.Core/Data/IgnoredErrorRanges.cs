@@ -22,7 +22,7 @@ internal static class IgnoredErrorRanges
     internal static CellRectangle Intersection(CellRectangle a, CellRectangle b) =>
         new(Math.Max(a.Top, b.Top), Math.Max(a.Left, b.Left), Math.Min(a.Bottom, b.Bottom), Math.Min(a.Right, b.Right));
 
-    private static IEnumerable<CellRectangle> Subtract(CellRectangle source, CellRectangle removed)
+    internal static IEnumerable<CellRectangle> Subtract(CellRectangle source, CellRectangle removed)
     {
         if (!ValidationSafety.Overlaps(source, removed)) { yield return source; yield break; }
         var overlap = Intersection(source, removed);

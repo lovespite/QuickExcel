@@ -65,11 +65,11 @@ public sealed partial class MainWindow
     private async Task ShowNumberFormatAsync(bool appearance, bool borderTab = false, bool alignmentTab = false)
     {
         if (!await CommitEditorsAsync()) return;
-        var revision = Document.Snapshot.Revision; var addresses = VisibleAddresses(); var session = Document.Session.SessionId;
-        var dialog = new NumberFormatDialog(CurrentStyle, FormatSample, Document.Snapshot.DateSystem, Document.Snapshot.Styles, appearance, appearance ? SelectionBorders(addresses) : null, borderTab, alignmentTab);
+        var snapshot = Document.Snapshot; var ranges = FormatRanges(); var session = Document.Session.SessionId;
+        var dialog = new NumberFormatDialog(CurrentStyle, FormatSample, snapshot.DateSystem, snapshot.Styles, appearance, appearance ? SelectionBorders(ranges) : null, borderTab, alignmentTab);
         if (await dialog.ShowAsync(this) is not { } patch || patch == new CellStylePatch() && dialog.BorderPatch is null) return;
         if (session != Document.Session.SessionId) throw new InvalidOperationException(UiText.Get("工作簿已切换，请重新设置格式。"));
-        if (await ExecuteAsync(new SetCellFormatCommand(addresses, patch, dialog.BorderPatch), revision) && dialog.BorderPatch is { } borders)
+        if (await ExecuteAsync(new FormatRangesCommand(snapshot.ActiveSheetId, ranges, patch, dialog.BorderPatch), snapshot.Revision) && dialog.BorderPatch is { } borders)
             RememberBorders(borders);
     }
 }

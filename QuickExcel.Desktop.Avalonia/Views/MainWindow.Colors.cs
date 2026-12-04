@@ -62,16 +62,18 @@ public sealed partial class MainWindow
     private async Task ApplyCellColorAsync(bool fill, string? color)
     {
         if (!await CommitEditorsAsync()) return;
-        if (await ExecuteAsync(new SetCellStyleCommand(VisibleAddresses(), fill ? new(FillColor: color, ClearFillColor: color is null) : new(FontColor: color, ClearFontColor: color is null))))
+        if (await ExecuteAsync(new FormatRangesCommand(Document.Snapshot.ActiveSheetId, FormatRanges(), fill ? new(FillColor: color, ClearFillColor: color is null) : new(FontColor: color, ClearFontColor: color is null))))
             RememberCellColor(fill, color);
     }
 
     private async Task CustomCellColorAsync(bool fill)
     {
         if (!await CommitEditorsAsync()) return;
-        var revision = Document.Snapshot.Revision; var addresses = VisibleAddresses();
+        var snapshot = Document.Snapshot; var ranges = FormatRanges(); var session = Document.Session.SessionId;
         var color = await new CustomColorDialog(fill ? CurrentStyle.FillColor : CurrentStyle.FontColor, fill ? UiText.Get("自定义填充颜色") : UiText.Get("自定义字体颜色")).ShowAsync(this);
-        if (color is not null && await ExecuteAsync(new SetCellStyleCommand(addresses, fill ? new(FillColor: color) : new(FontColor: color)), revision))
+        if (color is null) return;
+        if (session != Document.Session.SessionId) throw new InvalidOperationException(UiText.Get("工作簿已切换，请重新设置格式。"));
+        if (await ExecuteAsync(new FormatRangesCommand(snapshot.ActiveSheetId, ranges, fill ? new(FillColor: color) : new(FontColor: color)), snapshot.Revision))
             RememberCellColor(fill, color);
     }
 }

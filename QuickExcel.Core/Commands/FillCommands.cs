@@ -155,13 +155,13 @@ public sealed class FillSeriesCommand(SheetId sheetId, CellRectangle range, Cell
     }
 }
 
-public sealed class ClearCellFormatsCommand : DocumentCommand
+public sealed class ClearCellFormatsCommand : DocumentCommand, ICellFormattingCommand
 {
-    private readonly ImmutableArray<CellAddress> _addresses;
+    int ICellFormattingCommand.TargetCount => _addresses.Length;
+    private readonly CellAddress[] _addresses;
     public ClearCellFormatsCommand(IEnumerable<CellAddress> addresses)
     {
-        _addresses = addresses.Take(WorkbookClipboard.MaxCells + 1).ToImmutableArray();
-        if (_addresses.Length > WorkbookClipboard.MaxCells) throw new ArgumentException(MessageText.Get("单次清除格式上限为 20,000 格。"));
+        _addresses = ICellFormattingCommand.Capture(addresses);
     }
     internal override CommandDraft Prepare(WorkbookSnapshot snapshot)
     {

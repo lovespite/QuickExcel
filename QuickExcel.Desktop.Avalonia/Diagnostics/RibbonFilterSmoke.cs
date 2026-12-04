@@ -154,8 +154,9 @@ public sealed partial class MainWindow
             Check(Document.GetCellInput(0, 4, 0) == "名称" && Document.GetCellInput(0, 5, 0) == "乙", "Whole-column sort finds offset header and moves complete records");
             await History(false); Check(Document.GetCellInput(0, 5, 0) == "甲", "Whole-column sort undoes atomically");
             await ApplyStyleAsync(new(Bold: true));
-            Check(Document.Snapshot.Styles[Document.Snapshot.Sheets[0].GetStyleId(7, 1)].Bold && Document.Snapshot.Sheets[0].Cells.Count < 30,
-                "Whole-column formatting touches bounded used rows without a 20000-cell error");
+            Check(Document.Snapshot.Styles[Document.Snapshot.Sheets[0].GetStyleId(7, 1)].Bold &&
+                Document.Snapshot.Styles[Document.Snapshot.Sheets[0].GetStyleId(WorkbookLimits.MaxRows - 1, 1)].Bold &&
+                Document.Snapshot.Sheets[0].Cells.Count < 30, "Whole-column formatting includes blank rows and keeps the sheet sparse");
             await History(false); await ClearAsync();
             Check(Document.GetCellInput(0, 5, 1) == "" && Document.GetCellInput(0, 5, 0) == "甲", "Whole-column clear affects selected data only");
             await History(false); await EstablishFilterAsync();

@@ -88,9 +88,14 @@ public sealed class DesktopApp : Application
         using var stream = AssetLoader.Open(new Uri("avares://QuickExcel.Avalonia/Assets/QuickExcel.png"));
         var icon = new Bitmap(stream);
         Resources[ProductIconKey] = icon;
+        // Keep the ICO frames intact so Win32 can select separate small and large icons.
+        using var windowsIcon = OperatingSystem.IsWindows()
+            ? AssetLoader.Open(new Uri("avares://QuickExcel.Avalonia/Assets/QuickExcel.ico"))
+            : null;
+        var windowIcon = windowsIcon is null ? new WindowIcon(icon) : new WindowIcon(windowsIcon);
         Styles.Add(new Style(selector => selector.Is<Window>())
         {
-            Setters = { new Setter(Window.IconProperty, new WindowIcon(icon)) }
+            Setters = { new Setter(Window.IconProperty, windowIcon) }
         });
     }
     public override void OnFrameworkInitializationCompleted()
