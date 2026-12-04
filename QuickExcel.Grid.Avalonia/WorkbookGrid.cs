@@ -61,7 +61,11 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
     public double Zoom => _zoom;
     public WorksheetSnapshot Sheet => _snapshot!.Sheets[_sheetIndex];
     public IReadOnlyList<CellPosition> Selection => _selection.Select(c => new CellPosition(c.Row!.Value, c.Column!.Value)).ToArray();
-    public IReadOnlyList<GridRange> SelectionRanges => _selection.Ranges.Select(r => new GridRange(r.Top, r.Left, r.Bottom, r.Right)).ToArray();
+    private SheetAxis? _selectionAxis;
+    public IReadOnlyList<GridRange> SelectionRanges => _selection.Ranges.Select(r => new GridRange(r.Top, r.Left, r.Bottom, r.Right)
+    {
+        WholeAxis = _selectionAxis
+    }).ToArray();
     private double ViewWidth => Math.Max(0, _canvas.Bounds.Width / _zoom - HeaderWidth);
     private double ViewHeight => Math.Max(0, _canvas.Bounds.Height / _zoom - HeaderHeight);
     public Rect CellViewportBounds => new(HeaderWidth * _zoom, HeaderHeight * _zoom, ViewWidth * _zoom, ViewHeight * _zoom);
@@ -108,6 +112,7 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
         HighlightReferences([]);
         ClearDrawingObjectSelection();
         Cancel(); ReleaseRendering(); _snapshot = snapshot; _sheetIndex = sheetIndex; _zoom = Sheet.View.Zoom / 100d;
+        _selectionAxis = null;
         BindScrollExtent(sessionId);
         Configure(rows, columns); _rows.ScrollTo(0, ViewHeight); _columns.ScrollTo(0, ViewWidth);
         SelectCore(Sheet.View.ActiveCell, false, false);
@@ -162,6 +167,7 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
         if (row < 0 || col < 0) return;
         var anchor = CellAnchor(new(row, col));
         if (!ProtectionSafety.CanSelect(_snapshot!, Sheet, anchor.Row, anchor.Column)) return;
+        _selectionAxis = null;
         _current = anchor;
         if (!extend) _anchor = _current;
         var range = GridRange.Between(_anchor, _current);
@@ -178,6 +184,7 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
         if (!CanSelectRanges([range], current)) return;
         if (!Commit() || !(BeforeSelection?.Invoke() ?? true)) return;
         ClearDrawingObjectSelection();
+        _selectionAxis = range.WholeAxis;
         _selection.Set(ExpandSelection(new(range.Top, range.Left, range.Bottom, range.Right)));
         _current = current; _anchor = new(range.Top, range.Left); IncludeSelectionExtent(); _overlay.InvalidateVisual(); PrepareEditor(false); SelectionChanged?.Invoke();
     }

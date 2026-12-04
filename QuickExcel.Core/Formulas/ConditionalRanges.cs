@@ -8,13 +8,14 @@ public static class ConditionalRanges
     public const int ExcelColumns = 16_384;
     public static bool IsFunction(string name) => name is "SUMIF" or "SUMIFS" or "COUNTIF" or "COUNTIFS" or "AVERAGEIF" or "AVERAGEIFS" or "COUNTBLANK";
     public static (int Rows, int Columns) Shape(ReferenceNode range) =>
-        (range.WholeColumns ? ExcelRows : range.EndRow - range.Row + 1, range.EndColumn - range.Column + 1);
+        (range.WholeColumns ? ExcelRows : range.EndRow - range.Row + 1, range.WholeRows ? ExcelColumns : range.EndColumn - range.Column + 1);
 
     public static ReferenceNode Project(ReferenceNode criteria, ReferenceNode result)
     {
         var (rows, columns) = Shape(criteria);
         return result with { EndRow = Math.Min(ExcelRows - 1, result.Row + rows - 1),
-            EndColumn = Math.Min(ExcelColumns - 1, result.Column + columns - 1), WholeColumns = false, IsRange = true };
+            EndColumn = Math.Min(ExcelColumns - 1, result.Column + columns - 1), WholeColumns = criteria.WholeColumns && result.WholeColumns,
+            WholeRows = criteria.WholeRows && result.WholeRows, IsRange = true };
     }
 
     public static FormulaNode ForDependencies(FormulaNode expression) => FormulaSyntax.Map(expression, node =>

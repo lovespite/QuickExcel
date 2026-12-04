@@ -18,6 +18,24 @@ public sealed partial class TypedStorageTests : IDisposable
     private static readonly XNamespace Ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private static readonly byte[] Pixel = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA1sAAAAASUVORK5CYII=");
     public TypedStorageTests() => Directory.CreateDirectory(_folder);
+    [Fact]
+    public void LargeWorksheetSharesRepeatedPlainTextAndPreservesWhitespace()
+    {
+        var repeated = Literal(CellValue.FromText(" 数据 "));
+        var cells = Enumerable.Range(0, 100_000).Select(i => new KeyValuePair<CellPosition, CellSnapshot>(
+            new(i / 100, i % 100), i == 0 ? Literal(CellValue.FromText("unique")) : repeated));
+        var sheet = new WorksheetSnapshot(SheetId.New(), "S", cells);
+        var path = PathFor("large.xlsx");
+        _storage.Save(path, new WorkbookSnapshot(Guid.NewGuid(), 0, ExcelDateSystem.Windows1900, [sheet]));
+        using (var zip = ZipFile.OpenRead(path))
+        using (var xml = zip.GetEntry("xl/sharedStrings.xml")!.Open())
+            Assert.Equal(" 数据 ", Assert.Single(XDocument.Load(xml).Descendants(Ns + "si")).Value);
+        var read = _storage.Open(path);
+        Assert.Empty(read.FileState!.CompatibilityIssues);
+        Assert.Equal("unique", read.Sheets[0].GetCell(0, 0)!.Value.TextValue);
+        Assert.Equal(" 数据 ", read.Sheets[0].GetCell(999, 99)!.Value.TextValue);
+    }
+
     private string PathFor(string name) => Path.Combine(_folder, name);
     private static CellSnapshot Literal(CellValue value, int style = 0) => new(CellContent.FromLiteral(value, style));
     private static CellSnapshot Formula(CellValue? value, CalculationState state = CalculationState.Stale, long revision = 0) =>

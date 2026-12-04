@@ -28,6 +28,7 @@ public sealed class DeleteCellsCommand(SheetId sheetId, CellRectangle range, Cel
             if (node is not ReferenceNode reference ||
                 !string.Equals(reference.Sheet ?? snapshot.GetSheet(context).Name, source.Name, StringComparison.OrdinalIgnoreCase)) return node;
             // Partial cell deletion does not remove worksheet columns. A:A still denotes the complete column.
+            if (reference.WholeRows && (Horizontal || range.Left != 0 || range.Right != WorkbookLimits.MaxColumns - 1)) return node;
             if (reference.WholeColumns && (!Horizontal || range.Top != 0 || range.Bottom != WorkbookLimits.MaxRows - 1)) return node;
             var mapped = MapRectangle(new(reference.Row, reference.Column, reference.EndRow, reference.EndColumn));
             if (mapped is null) return new ValueNode(CellValue.FromError(CellErrorCode.Reference));

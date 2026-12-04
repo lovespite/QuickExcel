@@ -80,7 +80,7 @@ public sealed partial class MainWindow
         if (!await FlushEditsAsync()) return;
         var snapshot = Document.Snapshot; var sheet = snapshot.Sheets[SheetIndex]; var selection = Rectangle(SelectedRange(allowObject: true));
         var dialog = new FieldsDialog(UiText.Get("图表管理")).Choice("chart", UiText.Get("图表"), new[] { UiText.Get("插入新图表") }.Concat(sheet.Data.Charts.Select((c, i) => $"{i + 1} · {c.Title}")).ToArray())
-            .Choice("kind", UiText.Get("类型"), [UiText.Get("簇状柱形图"), UiText.Get("折线图"), UiText.Get("饼图"), UiText.Get("散点图"), UiText.Get("平滑曲线图"), UiText.Get("瀑布图"), UiText.Get("漏斗图")]).Text("title", UiText.Get("标题")).Text("range", UiText.Get("数据范围（首行标题，首列分类；编辑时留空保持）"), selection.ToString())
+            .Choice("kind", UiText.Get("类型"), [UiText.Get("簇状柱形图"), UiText.Get("折线图"), UiText.Get("饼图"), UiText.Get("散点图"), UiText.Get("平滑曲线图"), UiText.Get("瀑布图"), UiText.Get("漏斗图"), UiText.Get("簇状条形图")]).Text("title", UiText.Get("标题")).Text("range", UiText.Get("数据范围（首行标题，首列分类；编辑时留空保持）"), selection.ToString())
             .Note(UiText.Get("散点图首列为数值 X，其余列为 Y。饼图、瀑布图和漏斗图使用两列。"))
             .Text("totals", UiText.Get("瀑布图总计点（从 1 开始，用逗号分隔）"))
             .Choice("legend", UiText.Get("图例"), [UiText.Get("右侧"), UiText.Get("底部"), UiText.Get("左侧"), UiText.Get("顶部"), UiText.Get("隐藏")]).Check("position", UiText.Get("调整位置和尺寸")).Check("remove", UiText.Get("删除所选图表"));

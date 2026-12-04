@@ -49,7 +49,7 @@ internal static partial class XlsxCharts
 
     private static void ValidateDrawingElement(XElement e)
     {
-        var names = "bodyPr lstStyle p pPr defRPr r rPr endParaRPr t br solidFill srgbClr schemeClr sysClr lumMod lumOff tint shade alpha ln noFill effectLst latin ea cs sym round bevel miter prstDash headEnd tailEnd spAutoFit noAutofit normAutofit".Split(' ');
+        var names = "bodyPr lstStyle p pPr defRPr r rPr endParaRPr uFillTx t br solidFill srgbClr schemeClr sysClr lumMod lumOff tint shade alpha ln noFill effectLst latin ea cs sym round bevel miter prstDash headEnd tailEnd spAutoFit noAutofit normAutofit".Split(' ');
         if (!names.Contains(e.Name.LocalName)) throw new NotSupportedException("未建模图表绘图属性 " + e.Name.LocalName);
         if (e.Attributes().Any(a => !a.IsNamespaceDeclaration && a.Name.Namespace != XNamespace.None && a.Name != XNamespace.Xml + "space")) throw new NotSupportedException("图表样式含未知属性或引用");
         if (e.Name.LocalName == "effectLst" && e.HasElements) throw new NotSupportedException("图表阴影或特效");

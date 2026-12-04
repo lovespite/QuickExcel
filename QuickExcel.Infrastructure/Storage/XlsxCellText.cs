@@ -91,7 +91,7 @@ internal sealed class XlsxCellText
 
     public static XElement Write(XName name, RichCellText rich) => new(name, rich.Runs.Select(run =>
         new XElement(Main + "r", run.Font is { } font ? WriteFont(font) : null, Text(run.Text))));
-    public static XElement Text(string value) => new(Main + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), Encode(value));
+    public static XElement Text(string value) => new(Main + "t", value.Length != 0 && (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1])) ? new XAttribute(XNamespace.Xml + "space", "preserve") : null, Encode(value));
     private static XElement WriteFont(TextRunFont font)
     {
         var result = new XElement(Main + "rPr");

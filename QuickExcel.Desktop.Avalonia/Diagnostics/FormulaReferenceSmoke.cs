@@ -34,7 +34,12 @@ public sealed partial class MainWindow
         var canvas = (Canvas)((global::Avalonia.Controls.Grid)_grid.Content!).Children[0];
         using var pointer = new Pointer(126, PointerType.Mouse, true);
         ulong timestamp = 0;
-        Point PointFor(CellPosition cell) => canvas.TranslatePoint(_grid.GetCellBounds(cell)!.Value.Center, this)!.Value;
+        Point PointFor(CellPosition cell)
+        {
+            var bounds = _grid.GetCellBounds(new(cell.Row < 0 ? 5 : cell.Row, cell.Column < 0 ? 3 : cell.Column))!.Value;
+            return canvas.TranslatePoint(new(cell.Column < 0 ? _grid.CellViewportBounds.Left - 10 : bounds.Center.X,
+                cell.Row < 0 ? _grid.CellViewportBounds.Top - 10 : bounds.Center.Y), this)!.Value;
+        }
         void Move(CellPosition cell)
         {
             canvas.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, canvas, pointer, this, PointFor(cell), ++timestamp,
@@ -51,11 +56,19 @@ public sealed partial class MainWindow
         void TypeText(string text) => Focused().RaiseEvent(new TextInputEventArgs { RoutedEvent = TextInputEvent, Text = text });
 
         _grid.ScrollTo(0, 0);
+        Down(new(-1, 0)); Up(new(-1, 0));
+        check(FormulaEditing.Address(SelectedRange()) == "A:A", "Column header selection retains its axis for names and print areas");
+        Down(new(5, -1)); Up(new(5, -1));
+        check(FormulaEditing.Address(SelectedRange()) == "6:6", "Row header selection retains its axis for names and print areas");
         _grid.Select(new(4, 3));
         _formula.Focus(); _formula.Text = "=SUM()";
         _formula.CaretIndex = _formula.SelectionStart = _formula.SelectionEnd = 5;
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         var before = Document.Snapshot;
+        Down(new(-1, 0)); Move(new(-1, 2)); Up(new(-1, 2));
+        check(_formula.Text == "=SUM(A:C)" && _formula.IsKeyboardFocusWithin, $"Column header drag inserts a whole-column reference ({_formula.Text})");
+        Down(new(7, -1)); Move(new(5, -1)); Up(new(5, -1));
+        check(_formula.Text == "=SUM(6:8)" && ReferenceEquals(before, Document.Snapshot), "Reverse row header drag replaces the draft reference");
         Down(new(5, 0));
         check(_formula.Text == "=SUM(A6)" && _formulaGesture is not null && _grid.Current == new CellPosition(4, 3),
             "Formula-bar pointer press retains its draft after grid focus changes");
@@ -85,6 +98,8 @@ public sealed partial class MainWindow
         _grid.CellEditor.CaretIndex = _grid.CellEditor.SelectionStart = _grid.CellEditor.SelectionEnd = 5;
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         before = Document.Snapshot;
+        Down(new(5, -1)); Up(new(5, -1));
+        check(_grid.CellEditor.Text == "=SUM(6:6)" && _grid.IsEditing, "In-cell row header click retains the original draft");
         Down(new(5, 0));
         Move(new(7, 1)); Up(new(7, 1));
         check(_grid.CellEditor.Text == "=SUM(A6:B8)" && _grid.IsEditing && _grid.CellEditor.IsKeyboardFocusWithin &&

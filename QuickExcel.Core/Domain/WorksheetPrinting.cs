@@ -1,4 +1,5 @@
 using QuickExcel.Core;
+using QuickExcel.Formulas;
 using System.Collections.Immutable;
 
 namespace QuickExcel.Domain;
@@ -46,6 +47,18 @@ public enum PrintRangeKind { Cells, Rows, Columns }
 public sealed record PrintRange(PrintRangeKind Kind, int Top, int Left, int Bottom, int Right)
 {
     public const int MaxRows = 1048576, MaxColumns = 16384;
+
+    public string Address() => FormulaSyntax.Print(new ReferenceNode(null, Top, Left, Bottom, Right,
+        IsRange: true, WholeColumns: Kind == PrintRangeKind.Columns, WholeRows: Kind == PrintRangeKind.Rows));
+
+    public static PrintRange ParseArea(string text)
+    {
+        if (FormulaSyntax.Parse("=" + text) is not ReferenceNode { Sheet: null } r)
+            throw new ArgumentException(MessageText.Get("打印引用范围无效。"));
+        return r.WholeColumns ? new(PrintRangeKind.Columns, 0, r.Column, MaxRows - 1, r.EndColumn)
+            : r.WholeRows ? new(PrintRangeKind.Rows, r.Row, 0, r.EndRow, MaxColumns - 1)
+            : new(PrintRangeKind.Cells, r.Row, r.Column, r.EndRow, r.EndColumn);
+    }
     internal void Validate()
     {
         if (!Enum.IsDefined(Kind) || Top < 0 || Left < 0 || Bottom < Top || Right < Left || Bottom >= MaxRows || Right >= MaxColumns ||

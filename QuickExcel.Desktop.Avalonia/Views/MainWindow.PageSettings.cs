@@ -51,7 +51,7 @@ public sealed partial class MainWindow
         if (!await FlushEditsAsync()) return;
         var snapshot = Document.Snapshot; var sheet = snapshot.Sheets[SheetIndex]; var printing = sheet.Printing; var setup = printing.Setup ?? new();
         uint[] codes = [9, 8, 11, 1, 5]; var margins = printing.Margins ?? new(.7, .7, .75, .75, .3, .3);
-        var oldAreas = string.Join(';', printing.Areas.Select(a => new CellRectangle(a.Top, a.Left, a.Bottom, a.Right).ToString()));
+        var oldAreas = string.Join(';', printing.Areas.Select(a => a.Address()));
         var rows = printing.Titles.FirstOrDefault(t => t.Kind == PrintRangeKind.Rows); var columns = printing.Titles.FirstOrDefault(t => t.Kind == PrintRangeKind.Columns);
         var dialog = new FieldsDialog(UiText.Get("页面设置")).Choice("paper", UiText.Get("纸张"), ["A4", "A3", "A5", "Letter", "Legal"], Math.Max(0, Array.IndexOf(codes, setup.PaperSize ?? 9)))
             .Choice("orientation", UiText.Get("方向"), [UiText.Get("纵向"), UiText.Get("横向")], setup.Orientation == "landscape" ? 1 : 0).Text("scale", UiText.Get("缩放比例（10–400%）"), (setup.Scale ?? 100).ToString())
@@ -77,7 +77,7 @@ public sealed partial class MainWindow
             {
                 Setup = setup with { PaperSize = codes[dialog.Index("paper")], PaperHeight = null, PaperWidth = null, Orientation = dialog.Index("orientation") == 1 ? "landscape" : "portrait", Scale = (uint)dialog.Integer("scale", 10, 400), FitToWidth = (uint)dialog.Integer("fitWidth", 0, 32767), FitToHeight = (uint)dialog.Integer("fitHeight", 0, 32767) },
                 Properties = (printing.Properties ?? new()) with { FitToPage = dialog.Boolean("fit") }, Margins = new(values[0], values[1], values[2], values[3], margins.Header, margins.Footer),
-                Areas = dialog.String("areas") == oldAreas ? printing.Areas : dialog.String("areas").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(v => { var r = CellRectangle.Parse(v); return new PrintRange(PrintRangeKind.Cells, r.Top, r.Left, r.Bottom, r.Right); }).ToImmutableArray(),
+                Areas = dialog.String("areas") == oldAreas ? printing.Areas : dialog.String("areas").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(PrintRange.ParseArea).ToImmutableArray(),
                 Titles = titles.ToImmutableArray(), HeaderFooter = (printing.HeaderFooter ?? new()) with { OddHeader = dialog.String("header"), OddFooter = dialog.String("footer") },
                 Options = (printing.Options ?? new()) with { GridLines = dialog.Boolean("grid"), Headings = dialog.Boolean("headings") }
             };
@@ -89,7 +89,7 @@ public sealed partial class MainWindow
     {
         if (!await CommitEditorsAsync()) return;
         var sheet = Document.Snapshot.Sheets[SheetIndex]; var range = SelectedRange();
-        await ExecuteAsync(new SetPrintingCommand(sheet.Id, sheet.Printing with { Areas = clear ? [] : [new(PrintRangeKind.Cells, range.Top, range.Left, range.Bottom, range.Right)] }));
+        await ExecuteAsync(new SetPrintingCommand(sheet.Id, sheet.Printing with { Areas = clear ? [] : [PrintRange.ParseArea(QuickExcel.Presentation.FormulaEditing.Address(range))] }));
     }
     private async Task PageBreaksAsync()
     {

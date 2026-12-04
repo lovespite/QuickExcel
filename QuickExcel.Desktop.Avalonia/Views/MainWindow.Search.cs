@@ -26,9 +26,9 @@ public sealed partial class MainWindow
         if (text is null) return;
         var expression = FormulaSyntax.Parse("=" + text.TrimStart('='));
         expression = FormulaBinding.Bind(expression, Document.Snapshot, Document.Snapshot.ActiveSheetId, _grid.Current);
-        if (expression is not ReferenceNode reference || reference.WholeColumns) throw new ArgumentException(UiText.Get("请输入单元格或矩形区域引用。"));
+        if (expression is not ReferenceNode reference) throw new ArgumentException(UiText.Get("请输入单元格或矩形区域引用。"));
         var sheet = reference.Sheet is null ? Document.Snapshot.Sheets[SheetIndex] : Document.Snapshot.Sheets.FirstOrDefault(s => s.Name.Equals(reference.Sheet, StringComparison.OrdinalIgnoreCase)) ?? throw new ArgumentException(UiText.Get("工作表不存在。"));
-        await NavigateToAsync(sheet.Id, new(reference.Row, reference.Column, reference.EndRow, reference.EndColumn));
+        await NavigateToAsync(sheet.Id, FormulaEditing.Selection(reference));
     }
     private async Task NavigateToAsync(SheetId sheet, GridRange range)
     {

@@ -4,7 +4,7 @@ using QuickExcel.Formulas;
 
 namespace QuickExcel.Calculation;
 
-public sealed record FormulaAuditTarget(CellAddress Address, CellRectangle Range, string Label, string State, string Value, string Formula);
+public sealed record FormulaAuditTarget(CellAddress Address, CellRectangle Range, string Label, string State, string Value, string Formula, SheetAxis? WholeAxis = null);
 public sealed record FormulaAuditResult(CellAddress Origin, string Formula, string State, string Value,
     IReadOnlyList<FormulaAuditTarget> Precedents, IReadOnlyList<FormulaAuditTarget> Dependents, IReadOnlyList<string> Notices, bool Complete);
 
@@ -44,7 +44,7 @@ public static class FormulaAudit
             else
             {
                 if (node.ParseError is not null) Notice(MessageText.Get("公式无法完整绑定：") + node.ParseError);
-                var seen = new HashSet<(SheetId, CellRectangle)>();
+                var seen = new HashSet<(SheetId, CellRectangle, SheetAxis?)>();
                 foreach (var reference in FormulaSyntax.Walk(ConditionalRanges.ForDependencies(node.Expression)).Concat(SubtotalFunctions.FilterDependencies(node.Expression, snapshot)).OfType<ReferenceNode>())
                 {
                     Check(); var targetSheet = snapshot.Sheets.FirstOrDefault(s => s.Name.Equals(reference.Sheet, StringComparison.OrdinalIgnoreCase));
@@ -52,9 +52,14 @@ public static class FormulaAudit
                     var range = new CellRectangle(reference.Row, reference.Column, Math.Min(WorkbookLimits.MaxRows - 1, reference.EndRow), Math.Min(WorkbookLimits.MaxColumns - 1, reference.EndColumn));
                     if (reference.EndRow >= WorkbookLimits.MaxRows || reference.EndColumn >= WorkbookLimits.MaxColumns)
                         notices.Add(MessageText.Get("整列或超出网格的引用按当前容量范围定位。"));
-                    if (!seen.Add((targetSheet.Id, range))) continue;
+                    SheetAxis? axis = reference.WholeRows ? SheetAxis.Row : reference.WholeColumns ? SheetAxis.Column : null;
+                    if (!seen.Add((targetSheet.Id, range, axis))) continue;
                     if (precedents.Count == limit) { Notice(MessageText.Get("审核列表达到显示上限，请缩小审核范围。")); break; }
-                    precedents.Add(Target(snapshot, new(targetSheet.Id, range.Top, range.Left), range));
+                    var target = Target(snapshot, new(targetSheet.Id, range.Top, range.Left), range);
+                    precedents.Add(axis is null ? target : target with
+                    {
+                        WholeAxis = axis, Label = FormulaSyntax.Print(reference with { Sheet = targetSheet.Name, SourceExpression = null })
+                    });
                 }
             }
         }

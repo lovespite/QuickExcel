@@ -325,7 +325,7 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
         return WritePackage(path, snapshot, discardUnsupported, cancellationToken, expected);
     }
 
-    private static Dictionary<string, byte[]> BuildPackage(WorkbookSnapshot snapshot, bool discardUnsupported, CancellationToken cancellationToken, bool includeCompilationCache = true)
+    private static Dictionary<string, byte[]> BuildPackage(WorkbookSnapshot snapshot, bool discardUnsupported, CancellationToken cancellationToken, bool includeCompilationCache = true, bool recoveryOverlay = false)
     {
         if (!snapshot.ScriptModules.CanExecute) throw new NotSupportedException(MessageText.Get(ScriptModuleSet.MigrationMessage));
         if (snapshot.ScriptModules.Modules.Sum(m => (long)Utf8.GetByteCount(m.Value.Source)) > 1024 * 1024) throw new InvalidOperationException("Combined script source exceeds 1 MiB.");
@@ -333,7 +333,7 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
         var issues = SaveIssues(snapshot);
         if (!discardUnsupported && issues.Count > 0) throw new WorkbookCompatibilityException(issues);
         var preserve = unchanged && !discardUnsupported;
-        var workbook = preserve ? snapshot.FileState!.OriginalWorkbook.ToArray() : TypedWorkbookXml.Write(snapshot, false, cancellationToken);
+        var workbook = preserve ? snapshot.FileState!.OriginalWorkbook.ToArray() : TypedWorkbookXml.Write(snapshot, false, cancellationToken, recoveryOverlay);
         if (!preserve) XlsxMetadata.VerifyWritten(snapshot, workbook, cancellationToken);
         var parts = new Dictionary<string, byte[]> { ["workbook.xlsx"] = workbook };
         var sheetParts = preserve ? snapshot.FileState!.SheetParts.ToArray() : snapshot.Sheets.Select((_, i) => new WorkbookPartBinding((i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), $"xl/worksheets/sheet{i + 1}.xml")).ToArray();
@@ -461,9 +461,12 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
         verified.SheetParts, verified.CompatibilityIssues, verified.ManifestJson, verified.StateJson,
         verified.CompatibilityDiagnostics, verified.PreservedFormulas, verified.PreservedAttachments);
 
-    private WorkbookSaveResult WritePackage(string path, WorkbookSnapshot snapshot, bool discardUnsupported, CancellationToken cancellationToken, FileVersion? expected)
+    internal void SaveRecoveryOverlay(string path, WorkbookSnapshot snapshot) =>
+        WritePackage(path, snapshot, false, CancellationToken.None, null, recoveryOverlay: true);
+
+    private WorkbookSaveResult WritePackage(string path, WorkbookSnapshot snapshot, bool discardUnsupported, CancellationToken cancellationToken, FileVersion? expected, bool recoveryOverlay = false)
     {
-        var bytes = SerializePackage(snapshot, discardUnsupported, cancellationToken);
+        var bytes = Zip(BuildPackage(snapshot, discardUnsupported, cancellationToken, recoveryOverlay: recoveryOverlay));
         WorkbookFileState? state = null;
         PackageIO.AtomicWrite(path, bytes, temp =>
         {

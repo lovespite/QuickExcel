@@ -8,7 +8,8 @@ using QuickExcel.Domain;
 namespace QuickExcel.Storage;
 
 public sealed record RecoveryMetadata(int Version, Guid SessionId, Guid DocumentId, long Revision,
-    string? SourcePath, string? SourceSha256, DateTimeOffset CapturedUtc, DateTimeOffset CompletedUtc, string PayloadSha256);
+    string? SourcePath, string? SourceSha256, DateTimeOffset CapturedUtc, DateTimeOffset CompletedUtc, string PayloadSha256,
+    string? OriginalSha256 = null, string? DeletedSha256 = null);
 public sealed record RecoveryCandidate(RecoveryMetadata Metadata, string Slot, string BundleSha256, bool DamagedGeneration);
 public sealed record RecoveryScan(IReadOnlyList<RecoveryCandidate> Items, IReadOnlyList<string> Notices);
 
@@ -72,6 +73,8 @@ public sealed class WorkbookRecoveryStore
         private readonly object _gate = new();
         private long _generation, _revision = -1;
         private bool _disposed, _retired;
+        private WorkbookFileState? _baseline;
+        private byte[]? _original;
         internal RecoveryLease(WorkbookRecoveryStore store, string folder, FileStream lease, Guid session, Guid document)
         { _store = store; _folder = folder; _lease = lease; _session = session; _document = document; }
 
@@ -85,8 +88,24 @@ public sealed class WorkbookRecoveryStore
                 var payload = Child(_folder, "writing.xlsq"); var bundle = Child(_folder, "writing.tmp");
                 try
                 {
-                    _store._storage.Save(payload, snapshot);
-                    if (new FileInfo(payload).Length > MaxBytes) throw new IOException("Recovery copy exceeds 256 MiB.");
+                    // Keep the original XLSX and its diagnostics. Only the private overlay is
+                    // serialized without FileState. Ordinary saves still enforce compatibility.
+                    byte[]? original = null, deleted = null;
+                    if (snapshot.FileState is { FormulaReadOnly: false, CompatibilityIssues.IsEmpty: false } state)
+                    {
+                        if (_baseline != state)
+                        {
+                            _store._storage.Save(payload, state.OriginalModel.WithFileState(state));
+                            if (new FileInfo(payload).Length > MaxBytes) throw new IOException("Recovery original exceeds its limit.");
+                            _original = File.ReadAllBytes(payload);
+                            _baseline = state;
+                        }
+                        original = _original!;
+                        snapshot = CreateOverlay(snapshot, state.OriginalModel, out deleted);
+                    }
+                    if (original is not null && _store._storage is TypedWorkbookStorage typed) typed.SaveRecoveryOverlay(payload, snapshot);
+                    else _store._storage.Save(payload, snapshot);
+                    if (new FileInfo(payload).Length + (original?.Length ?? 0) + (deleted?.Length ?? 0) > MaxBytes) throw new IOException("Recovery copy exceeds 256 MiB.");
                     using var input = new FileStream(payload, FileMode.Open, FileAccess.Read, FileShare.Read);
                     var hash = Convert.ToHexString(SHA256.HashData(input)); input.Position = 0;
                     RecoveryMetadata metadata;
@@ -95,7 +114,16 @@ public sealed class WorkbookRecoveryStore
                         using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
                         {
                             using (var target = zip.CreateEntry("workbook.xlsq", CompressionLevel.NoCompression).Open()) input.CopyTo(target);
-                            metadata = new(1, _session, _document, snapshot.Revision, sourcePath, version?.Sha256, capturedUtc, DateTimeOffset.UtcNow, hash);
+                            string? Add(string name, byte[]? bytes)
+                            {
+                                if (bytes is null) return null;
+                                using var stream = zip.CreateEntry(name, CompressionLevel.NoCompression).Open();
+                                stream.Write(bytes);
+                                return Convert.ToHexString(SHA256.HashData(bytes));
+                            }
+                            var originalHash = Add("original.xlsq", original);
+                            var deletedHash = Add("deleted.bin", deleted);
+                            metadata = new(original is null ? 1 : 2, _session, _document, snapshot.Revision, sourcePath, version?.Sha256, capturedUtc, DateTimeOffset.UtcNow, hash, originalHash, deletedHash);
                             using var manifest = zip.CreateEntry("metadata.json").Open(); JsonSerializer.Serialize(manifest, metadata, InfrastructureJsonContext.Default.RecoveryMetadata);
                         }
                         output.Flush(true);
@@ -121,6 +149,54 @@ public sealed class WorkbookRecoveryStore
         public void Dispose() { lock (_gate) { if (_disposed) return; _disposed = true; _lease.Dispose(); } }
     }
 
+    // Overlay sheets carry current metadata, new/changed cells and explicit deletions.
+    // Match by stable sheet ID so reordering, renaming and removing sheets are unambiguous.
+    private static WorkbookSnapshot CreateOverlay(WorkbookSnapshot snapshot, WorkbookSnapshot original, out byte[] deleted)
+    {
+        using var bytes = new MemoryStream();
+        using var writer = new BinaryWriter(bytes);
+        var sheets = snapshot.Sheets.ToArray();
+        for (var i = 0; i < sheets.Length; i++)
+        {
+            var sheet = sheets[i];
+            if (original.Sheets.FirstOrDefault(s => s.Id == sheet.Id) is not { } prior) continue;
+            foreach (var position in prior.Cells.Keys)
+                if (!sheet.Cells.ContainsKey(position))
+                {
+                    writer.Write(i);
+                    writer.Write(position.Row);
+                    writer.Write(position.Column);
+                }
+            var cells = System.Collections.Immutable.ImmutableDictionary.CreateBuilder<CellPosition, CellSnapshot>();
+            var headers = sheet.Data.Tables.Select(t => t.Range.Top).ToHashSet();
+            foreach (var (position, cell) in sheet.Cells)
+                if (headers.Contains(position.Row) || cell.Content.DynamicArray || cell.SpillOwner is not null ||
+                    !prior.Cells.TryGetValue(position, out var old) || old.SpillOwner is not null ||
+                    cell.Content != old.Content || cell.Value != old.Value)
+                    cells.Add(position, cell);
+            sheets[i] = sheet.WithCells(cells.ToImmutable());
+        }
+        deleted = bytes.ToArray();
+        return snapshot.WithFileState(null).WithSheets(sheets);
+    }
+
+    private static WorkbookSnapshot ApplyOverlay(WorkbookSnapshot snapshot, WorkbookSnapshot original, Stream deleted)
+    {
+        if (original.DocumentId != snapshot.DocumentId || original.FileState is not { FormulaReadOnly: false })
+            throw new InvalidDataException("Invalid recovery original.");
+        var cells = snapshot.Sheets.Select(sheet => original.Sheets.FirstOrDefault(s => s.Id == sheet.Id)?.Cells.ToBuilder()).ToArray();
+        using var reader = new BinaryReader(deleted);
+        while (deleted.Position < deleted.Length)
+        {
+            var i = reader.ReadInt32();
+            var position = new CellPosition(reader.ReadInt32(), reader.ReadInt32());
+            if ((uint)i >= cells.Length || cells[i]?.Remove(position) != true || snapshot.Sheets[i].Cells.ContainsKey(position))
+                throw new InvalidDataException("Invalid recovery deletion.");
+        }
+        return snapshot.WithSheets(snapshot.Sheets.Select((sheet, i) => cells[i] is { } inherited
+            ? sheet.WithCells(inherited.ToImmutable().SetItems(sheet.Cells)) : sheet)).WithFileState(original.FileState);
+    }
+
     private static void DeleteKnown(string folder, string name) { var path = Child(folder, name); if (File.Exists(path)) File.Delete(path); }
     private static string CopyPayload(Stream source, long expected, Stream? destination = null)
     {
@@ -135,6 +211,11 @@ public sealed class WorkbookRecoveryStore
         if (total != expected) throw new InvalidDataException("Truncated recovery payload.");
         return Convert.ToHexString(hash.GetHashAndReset());
     }
+    private static void VerifyEntry(ZipArchiveEntry entry, string? digest, Stream? destination = null)
+    {
+        using var input = entry.Open();
+        if (CopyPayload(input, entry.Length, destination) != digest) throw new InvalidDataException("Recovery payload checksum mismatch.");
+    }
     private RecoveryCandidate ReadBundle(string folder, string slot, Owner owner)
     {
         var path = Child(folder, slot);
@@ -142,15 +223,23 @@ public sealed class WorkbookRecoveryStore
         if (file.Length > MaxBytes + 65536) throw new InvalidDataException("Recovery bundle exceeds its limit.");
         var digest = Convert.ToHexString(SHA256.HashData(file)); file.Position = 0;
         using var zip = new ZipArchive(file, ZipArchiveMode.Read);
-        if (zip.Entries.Count != 2 || zip.GetEntry("metadata.json") is not { Length: > 0 and <= 32768 } manifest || zip.GetEntry("workbook.xlsq") is not { } payload || payload.Length > MaxBytes)
+        if (zip.Entries.Count is not (2 or 4) || zip.GetEntry("metadata.json") is not { Length: > 0 and <= 32768 } manifest || zip.GetEntry("workbook.xlsq") is not { } payload || payload.Length > MaxBytes)
             throw new InvalidDataException("Invalid recovery bundle entries.");
         using var json = manifest.Open(); var jsonBytes = new byte[(int)manifest.Length]; json.ReadExactly(jsonBytes);
         if (json.ReadByte() != -1) throw new InvalidDataException("Recovery metadata exceeds its limit.");
         var metadata = JsonSerializer.Deserialize(jsonBytes, InfrastructureJsonContext.Default.RecoveryMetadata);
-        if (metadata is null || metadata.Version != 1 || metadata.SessionId != owner.SessionId || metadata.DocumentId != owner.DocumentId || metadata.Revision < 0 || metadata.CompletedUtc < metadata.CapturedUtc)
+        if (metadata is null || metadata.Version is not (1 or 2) || zip.Entries.Count != metadata.Version * 2 || metadata.SessionId != owner.SessionId || metadata.DocumentId != owner.DocumentId || metadata.Revision < 0 || metadata.CompletedUtc < metadata.CapturedUtc)
             throw new InvalidDataException("Invalid recovery metadata.");
-        using var bytes = payload.Open();
-        if (CopyPayload(bytes, payload.Length) != metadata.PayloadSha256) throw new InvalidDataException("Recovery payload checksum mismatch.");
+        if (metadata.Version == 2)
+        {
+            if (zip.GetEntry("original.xlsq") is not { Length: > 0 and <= MaxBytes } original ||
+                zip.GetEntry("deleted.bin") is not { Length: <= WorkbookLimits.MaxCells * 12 } deleted ||
+                deleted.Length % 12 != 0 || original.Length + deleted.Length + payload.Length > MaxBytes)
+                throw new InvalidDataException("Invalid recovery overlay.");
+            VerifyEntry(original, metadata.OriginalSha256);
+            VerifyEntry(deleted, metadata.DeletedSha256);
+        }
+        VerifyEntry(payload, metadata.PayloadSha256);
         return new(metadata, slot, digest, false);
     }
     private (RecoveryCandidate? Item, bool Damaged) Latest(string folder, Owner owner)
@@ -195,13 +284,21 @@ public sealed class WorkbookRecoveryStore
         var extracted = Child(folder, "reading.xlsq");
         try
         {
-            using (var zip = ZipFile.OpenRead(Child(folder, current.Slot)))
-            using (var input = zip.GetEntry("workbook.xlsq")!.Open())
-            using (var output = new FileStream(extracted, FileMode.Create, FileAccess.Write, FileShare.None))
-                if (CopyPayload(input, zip.GetEntry("workbook.xlsq")!.Length, output) != current.Metadata.PayloadSha256) throw new InvalidDataException("Recovery payload changed.");
-            var snapshot = _storage.Open(extracted);
+            using var zip = ZipFile.OpenRead(Child(folder, current.Slot));
+            WorkbookSnapshot Read(string name, string? digest)
+            {
+                using (var output = new FileStream(extracted, FileMode.Create, FileAccess.Write, FileShare.None))
+                    VerifyEntry(zip.GetEntry(name)!, digest, output);
+                return _storage.Open(extracted);
+            }
+            var snapshot = Read("workbook.xlsq", current.Metadata.PayloadSha256);
             if (snapshot.DocumentId != current.Metadata.DocumentId || snapshot.Revision != current.Metadata.Revision) throw new InvalidDataException("Recovery workbook identity mismatch.");
-            return snapshot;
+            if (current.Metadata.Version == 1) return snapshot;
+            var original = Read("original.xlsq", current.Metadata.OriginalSha256);
+            using var deleted = new MemoryStream();
+            VerifyEntry(zip.GetEntry("deleted.bin")!, current.Metadata.DeletedSha256, deleted);
+            deleted.Position = 0;
+            return ApplyOverlay(snapshot, original, deleted);
         }
         finally { DeleteKnown(folder, "reading.xlsq"); }
     }

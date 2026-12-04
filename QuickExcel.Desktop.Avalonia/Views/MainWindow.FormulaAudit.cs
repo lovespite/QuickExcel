@@ -149,7 +149,7 @@ public sealed partial class MainWindow
             if (!await _owner.CommitEditorsAsync()) return;
             if (Result is null || _session != _owner.Document.Session.SessionId || !ReferenceEquals(_snapshot, _owner.Document.Snapshot))
             { await RefreshAsync(false, true); throw new InvalidOperationException(UiText.Get("审核结果已改变，请在刷新后的列表中重新选择。")); }
-            await _owner.NavigateToAsync(target.Address.SheetId, new(target.Range.Top, target.Range.Left, target.Range.Bottom, target.Range.Right));
+            await _owner.NavigateToAsync(target.Address.SheetId, new(target.Range.Top, target.Range.Left, target.Range.Bottom, target.Range.Right) { WholeAxis = target.WholeAxis });
         }
     }
 }

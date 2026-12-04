@@ -15,8 +15,9 @@ public sealed class SetChartCommand(SheetId sheetId, int index, WorksheetChart? 
         return chart with
         {
             Kind = kind, OriginalXml = [], StyleParts = [], VisibleOnly = kind is WorksheetChartKind.Waterfall or WorksheetChartKind.Funnel || chart.VisibleOnly,
+            CategoryTitle = axes && kind != WorksheetChartKind.Waterfall ? chart.CategoryTitle : "", ValueTitle = axes && kind != WorksheetChartKind.Waterfall ? chart.ValueTitle : "",
             Minimum = axes ? chart.Minimum : null, Maximum = axes ? chart.Maximum : null, NumberFormat = axes ? chart.NumberFormat : "General",
-            XMinimum = null, XMaximum = null, XNumberFormat = "General", GapWidth = kind is WorksheetChartKind.Column or WorksheetChartKind.Waterfall ? chart.GapWidth : 150, Overlap = 0,
+            XMinimum = null, XMaximum = null, XNumberFormat = "General", GapWidth = kind is WorksheetChartKind.Column or WorksheetChartKind.Bar or WorksheetChartKind.Waterfall ? chart.GapWidth : 150, Overlap = 0,
             ShowConnectors = true, IncreaseColor = "FF4472C4", DecreaseColor = "FFED7D31", TotalColor = "FFA5A5A5",
             Appearance = chart.Appearance with { Title = chart.Title.Length == 0 ? new(Size: 12) : chart.Appearance.Title,
                 Axis = axes ? chart.Appearance.Axis : new(), GridColor = axes ? chart.Appearance.GridColor : "FFD3D3D3", Legend = chart.Legend is null ? new() : chart.Appearance.Legend },
@@ -64,6 +65,26 @@ public sealed record ChartSeriesData(string Name, string[] Categories, double?[]
 }
 public static class ChartData
 {
+    private static bool Pending(CellSnapshot? cell) =>
+        (cell?.Content.Kind == CellContentKind.Formula || cell?.SpillOwner is not null) &&
+        cell.Calculation?.State is not (CalculationState.Fresh or CalculationState.Error);
+
+    public static bool NeedsCalculation(WorkbookSnapshot book)
+    {
+        var references = book.Sheets.SelectMany(s => s.Data.Charts).SelectMany(c => c.Series)
+            .SelectMany(s => new[] { s.NameReference, s.Categories, s.Values }).OfType<string>().Distinct();
+        foreach (var formula in references)
+        {
+            var r = WorksheetChart.ParseReference(formula);
+            var source = book.Sheets.FirstOrDefault(s => s.Name.Equals(r.Sheet, StringComparison.OrdinalIgnoreCase));
+            if (source is null) continue;
+            for (var row = r.Row; row <= r.EndRow; row++)
+                for (var column = r.Column; column <= r.EndColumn; column++)
+                    if (Pending(source.GetCell(row, column))) return true;
+        }
+        return false;
+    }
+
     public static IReadOnlyList<ChartSeriesData> Read(WorkbookSnapshot book, WorksheetChart chart, bool includeFiltered = false)
     {
         CellSnapshot?[] Read(string formula, out WorksheetSnapshot source, out ReferenceNode reference)
@@ -75,7 +96,7 @@ public static class ChartData
             {
                 var r = reference.Row + (reference.EndRow > reference.Row ? i : 0); var c = reference.Column + (reference.EndColumn > reference.Column ? i : 0);
                 var cell = source.GetCell(r, c);
-                if (cell?.Content.Kind == CellContentKind.Formula && cell.Calculation?.State is not (CalculationState.Fresh or CalculationState.Error))
+                if (Pending(cell))
                     throw new InvalidOperationException("图表源公式尚未重算，旧图形已暂停显示。");
                 cells[i] = cell;
             }
@@ -105,7 +126,7 @@ public static class ChartData
                 Totals = selected.Select(i => series.TotalPoints.Contains(i)).ToArray()
             });
         }
-        if (output.Count > 1 && chart.Kind is WorksheetChartKind.Column or WorksheetChartKind.Line or WorksheetChartKind.SmoothLine &&
+        if (output.Count > 1 && chart.Kind is WorksheetChartKind.Column or WorksheetChartKind.Bar or WorksheetChartKind.Line or WorksheetChartKind.SmoothLine &&
             output.Select(s => FormulaSyntax.Print(WorksheetChart.ParseReference(chart.Series[s.SeriesIndex].Categories))).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1)
         {
             // Different series can exclude different source points. Keep a shared category axis;

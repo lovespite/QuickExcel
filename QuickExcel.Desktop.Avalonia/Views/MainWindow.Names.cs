@@ -35,8 +35,7 @@ public sealed partial class MainWindow
         if (formula is null)
         {
             var range = SelectedRange();
-            formula = "=" + FormulaSyntax.Print(new ReferenceNode(sheet.Name, range.Top, range.Left, range.Bottom, range.Right,
-                true, true, true, true, range.Count > 1));
+            formula = "=" + QuickExcel.Presentation.FormulaEditing.Address(range, sheet.Name, absolute: true);
         }
         var edit = new FieldsDialog(selected is null ? UiText.Get("新建名称") : UiText.Get("编辑名称"))
             .Text("name", UiText.Get("名称"), selected?.Name ?? "")

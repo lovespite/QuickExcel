@@ -322,7 +322,7 @@ internal sealed partial class TypedEvaluator(WorkbookSnapshot snapshot, IReadOnl
     private static (int Rows, int Columns) Shape(Range range)
     {
         var r = range.Reference;
-        return (r.WholeColumns ? range.Sheet.UsedRowCount : r.EndRow - r.Row + 1, r.EndColumn - r.Column + 1);
+        return (r.WholeColumns ? range.Sheet.UsedRowCount : r.EndRow - r.Row + 1, r.WholeRows ? range.Sheet.UsedColumnCount : r.EndColumn - r.Column + 1);
     }
 
     private CellValue Index(object[] args)

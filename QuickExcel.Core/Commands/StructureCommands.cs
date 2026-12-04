@@ -220,7 +220,7 @@ internal static class StructureEdits
             if (node is StructuredReferenceNode || node is NameNode)
                 return TableStructure.TransformReference(snapshot, target, axis, position, interval, node, context, currentCell);
             if (node is not ReferenceNode r || !string.Equals(r.Sheet ?? snapshot.GetSheet(context).Name, target.Name, StringComparison.OrdinalIgnoreCase)
-                || axis == SheetAxis.Row && r.WholeColumns) return node;
+                || axis == SheetAxis.Row && r.WholeColumns || axis == SheetAxis.Column && r.WholeRows) return node;
             var mapped = interval(axis == SheetAxis.Row ? r.Row : r.Column, axis == SheetAxis.Row ? r.EndRow : r.EndColumn);
             if (mapped is null) return new ValueNode(CellValue.FromError(CellErrorCode.Reference));
             if (mapped.Value.End >= limit) throw new ArgumentException(MessageText.Get("结构编辑会使公式引用越界，操作未应用。"));

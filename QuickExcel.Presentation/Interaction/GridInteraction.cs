@@ -1,3 +1,4 @@
+using QuickExcel.Core;
 using System.Collections;
 using System.Text;
 using QuickExcel.Domain;
@@ -6,6 +7,8 @@ namespace QuickExcel.Presentation;
 
 public readonly record struct GridRange(int Top, int Left, int Bottom, int Right)
 {
+    // A fixed rectangle can have identical bounds. Only explicit axis selections set this.
+    public SheetAxis? WholeAxis { get; init; }
     public int Rows => Bottom - Top + 1;
     public int Columns => Right - Left + 1;
     public long Count => (long)Rows * Columns;

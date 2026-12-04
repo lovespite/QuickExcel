@@ -24,7 +24,7 @@ internal sealed partial class TypedEvaluator
             if (rows == 1 && index.Arguments.Count == 2) { column = row; row = 1; }
             if (row < 0 || column < 0 || row > rows || column > columns) Fail(CellErrorCode.Reference, "SUBTOTAL INDEX 超出区域。");
             return SubtotalReference(source with { Row = row == 0 ? source.Row : source.Row + (int)row - 1, EndRow = row == 0 ? source.EndRow : source.Row + (int)row - 1,
-                Column = column == 0 ? source.Column : source.Column + (int)column - 1, EndColumn = column == 0 ? source.EndColumn : source.Column + (int)column - 1, IsRange = true, WholeColumns = row == 0 && source.WholeColumns });
+                Column = column == 0 ? source.Column : source.Column + (int)column - 1, EndColumn = column == 0 ? source.EndColumn : source.Column + (int)column - 1, IsRange = true, WholeColumns = row == 0 && source.WholeColumns, WholeRows = column == 0 && source.WholeRows });
         }
         if (node is ValueNode { Value.Kind: CellValueKind.Error } error) Fail(error.Value.ErrorCode, "SUBTOTAL 引用错误。");
         throw new FormulaValueException(CellErrorCode.Value, "SUBTOTAL 需要单元格或区域引用。");

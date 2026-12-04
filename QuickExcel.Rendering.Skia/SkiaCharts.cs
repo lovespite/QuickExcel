@@ -6,6 +6,13 @@ namespace QuickExcel.Rendering.Skia;
 
 public sealed partial class SkiaRenderer
 {
+    private static SKPoint ControlOffset(List<SKPoint> points, int i)
+    {
+        var previous = points[Math.Max(0, i - 1)];
+        var next = points[Math.Min(i + 1, points.Count - 1)];
+        return new((float)ChartSpline.Offset(previous.X, next.X), (float)ChartSpline.Offset(previous.Y, next.Y));
+    }
+
     public void DrawChart(SKCanvas canvas, RenderRect rectangle, WorkbookSnapshot book, WorksheetChart chart, bool monochrome = false)
     {
         var b = Rect(rectangle); var series = ChartData.Read(book, chart); var count = series.Select(s => s.Values.Length).DefaultIfEmpty().Max();
@@ -53,11 +60,16 @@ public sealed partial class SkiaRenderer
             Label(chart.Title, b.Left + 12, b.Top + 10, b.Width - 24, chart.Appearance.Title, 2);
             if (series.Count == 0) { Label("没有可显示的数据", b.Left + 20, b.Top + 60, b.Width - 40); return; }
             var lw = chart.Legend is "r" or "l" ? Math.Min(130, b.Width * .25f) : 0; var lh = chart.Legend is "t" or "b" ? 32 : 0;
+            var bars = chart.Kind == WorksheetChartKind.Bar;
+            var leftTitle = bars ? chart.CategoryTitle : chart.ValueTitle;
+            var bottomTitle = bars ? chart.ValueTitle : chart.CategoryTitle;
+            var titleSpace = (float)chart.Appearance.Axis.Size * 2 + 6;
+            var leftSpace = leftTitle.Length == 0 ? 0 : titleSpace;
             var categoryAxis = chart.Kind is WorksheetChartKind.Column or WorksheetChartKind.Line or WorksheetChartKind.SmoothLine or WorksheetChartKind.Waterfall;
             var axisStyle = chart.Appearance.Axis;
             var categoryStyle = new StyleDefinition { FontSize = axisStyle.Size, FontName = axisStyle.FontFamily, FontColor = axisStyle.Color,
                 Bold = axisStyle.Bold, Italic = axisStyle.Italic, Horizontal = 2, Vertical = 0, ShrinkToFit = true };
-            var categorySizes = categoryAxis ? series[0].Categories.Select(text =>
+            var categorySizes = categoryAxis || bars ? series[0].Categories.Select(text =>
             {
                 // Use the same shaping and point-to-pixel conversion as the rendered labels.
                 using var layout = Layout(new(text, categoryStyle, Math.Max(1, b.Width - lw - 12)), $"chart:{chart.Title}");
@@ -70,7 +82,7 @@ public sealed partial class SkiaRenderer
             // Keep all categories horizontal, then at 45 degrees, then at 90 degrees before thinning.
             // Parallel diagonal labels need one line height of perpendicular separation.
             var categoryAngle = 0; var categorySpacing = categoryWidth + 4; var categoryExtent = categoryHeight;
-            bool Crowded() => categoryAxis && count > 0 && categorySpacing > Math.Max(1, b.Width - leftMargin - rightMargin - lw) / count;
+            bool Crowded() => categoryAxis && count > 0 && categorySpacing > Math.Max(1, b.Width - leftSpace - leftMargin - rightMargin - lw) / count;
             if (Crowded())
             {
                 // The top-right corner stays at the data point; text extends down and left.
@@ -84,9 +96,20 @@ public sealed partial class SkiaRenderer
                 categoryAngle = 90; categorySpacing = categoryHeight + 4; categoryExtent = categoryWidth;
                 leftMargin = Math.Max(62, categoryHeight / 2 + 4); rightMargin = Math.Max(20, categoryHeight / 2 + 4);
             }
-            var bottomMargin = Math.Max(40, categoryExtent + 10);
+            if (bars) { leftMargin = Math.Min(b.Width * .4f, categoryWidth + 8); rightMargin = 36; }
+            leftMargin += leftSpace;
+            var bottomMargin = Math.Max(40, categoryExtent + 10) + (bottomTitle.Length == 0 ? 0 : titleSpace);
             var p = SKRect.Create(b.Left + leftMargin + (chart.Legend == "l" ? lw : 0), b.Top + 42 + (chart.Legend == "t" ? lh : 0),
                 Math.Max(1, b.Width - leftMargin - rightMargin - lw), Math.Max(1, b.Height - 42 - bottomMargin - lh));
+            if (bottomTitle.Length != 0) Label(bottomTitle, p.Left, p.Bottom + bottomMargin - titleSpace, p.Width, align: 2);
+            if (leftSpace > 0)
+            {
+                canvas.Save();
+                canvas.Translate(p.Left - leftMargin, p.Bottom);
+                canvas.RotateDegrees(-90);
+                Label(leftTitle, 0, 0, p.Height, align: 2);
+                canvas.Restore();
+            }
             Fill(p, ChartColor(chart.Appearance.PlotBackground));
             var labels = chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Funnel ? series[0].Categories : chart.Kind == WorksheetChartKind.Waterfall ? new[] { "增加", "减少", "总计" } : series.Select(s => s.Name).ToArray();
             var colors = chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Funnel ? series[0].PointColors : chart.Kind == WorksheetChartKind.Waterfall ? new[] { chart.IncreaseColor, chart.DecreaseColor, chart.TotalColor } : series.Select(s => s.Color).ToArray();
@@ -138,19 +161,60 @@ public sealed partial class SkiaRenderer
             }
             var (minimum, maximum) = Limits(all, chart.Minimum, chart.Maximum, true);
             static double Fraction(double v, double min, double max) { var magnitude = Math.Max(Math.Abs(min), Math.Abs(max)); return (v / magnitude - min / magnitude) / (max / magnitude - min / magnitude); }
+            if (bars)
+            {
+                float BarX(double v) => p.Left + (float)Fraction(Math.Clamp(v, minimum, maximum), minimum, maximum) * p.Width;
+                var origin = BarX(0);
+                var ticks = Math.Clamp((int)(p.Width / 72), 1, 5);
+                for (var i = 0; i <= ticks; i++)
+                {
+                    var value = minimum * (1 - i / (double)ticks) + maximum * (i / (double)ticks);
+                    var x = BarX(value);
+                    Line(x, p.Top, x, p.Bottom, ChartColor(chart.Appearance.GridColor), .5f);
+                    Label(Number(value), x - 36, p.Bottom + 3, 72, align: 2);
+                }
+                Line(origin, p.Top, origin, p.Bottom, SKColors.Gray);
+                Line(p.Left, p.Bottom, p.Right, p.Bottom, SKColors.Gray);
+                var band = p.Height / count;
+                var pitch = 1 - chart.Overlap / 100f;
+                var cluster = 1 + (series.Count - 1) * pitch;
+                var thickness = band / (cluster + chart.GapWidth / 100f);
+                var stride = Math.Max(1, (int)Math.Ceiling(categoryHeight / band));
+                for (var i = 0; i < count; i++)
+                {
+                    var center = p.Bottom - (i + .5f) * band;
+                    if (i % stride == 0 && i < series[0].Categories.Length)
+                        Label(series[0].Categories[i], p.Left - leftMargin + leftSpace, center - categoryHeight / 2, leftMargin - leftSpace - 4, align: 3);
+                    for (var s = 0; s < series.Count; s++)
+                    {
+                        if (i >= series[s].Values.Length || series[s].Values[i] is not { } value) continue;
+                        var y = center + (cluster / 2 - 1 - s * pitch) * thickness;
+                        var x = BarX(value);
+                        Fill(SKRect.Create(Math.Min(x, origin), y, Math.Abs(x - origin), thickness), ChartColor(series[s].PointColors[i]));
+                        DataLabel(s, i, x - (value >= 0 ? 64 : 0), y + thickness / 2 - categoryHeight / 2, 64);
+                    }
+                }
+                return;
+            }
             float Y(double v) => (float)(p.Bottom - Fraction(v, minimum, maximum) * p.Height);
-            var baseline = Y(Math.Clamp(0, minimum, maximum));
             var yTicks = Math.Clamp((int)(p.Height / Math.Max(24, chart.Appearance.Axis.Size * 2.5)), 1, 5);
+            (minimum, maximum, yTicks) = ChartSpline.Axis(chart, series, minimum, maximum, yTicks);
+            var baseline = Y(Math.Clamp(0, minimum, maximum));
             for (var i = 0; i <= yTicks; i++)
             {
-                var value = minimum * (1 - i / (double)yTicks) + maximum * (i / (double)yTicks); var y = Y(value);
+                var value = i == yTicks ? maximum : double.IsFinite(maximum - minimum)
+                    ? minimum + i * ((maximum - minimum) / yTicks)
+                    : minimum * (1 - i / (double)yTicks) + maximum * (i / (double)yTicks);
+                var y = Y(value);
                 Line(p.Left, y, p.Right, y, ChartColor(chart.Appearance.GridColor), .5f);
-                Label(Number(value), b.Left + (chart.Legend == "l" ? lw : 0), y - 7, 56, align: 3);
+                Label(Number(value), p.Left - 62, y - 7, 56, align: 3);
             }
             Line(p.Left, p.Top, p.Left, p.Bottom, SKColors.Gray); Line(p.Left, baseline, p.Right, baseline, SKColors.Gray);
             var step = p.Width / count;
             var labelStep = Math.Max(1, (int)Math.Ceiling(categorySpacing / step));
             var (xmin, xmax) = Limits(series.SelectMany(s => s.XValues).OfType<double>().ToArray(), chart.XMinimum, chart.XMaximum, false);
+            if (chart.Kind == WorksheetChartKind.Scatter)
+                (xmin, xmax, _) = ChartSpline.Axis(chart, series, xmin, xmax, 5, xAxis: true);
             float X(double v) => (float)(p.Left + Fraction(v, xmin, xmax) * p.Width);
             if (chart.Kind == WorksheetChartKind.Scatter)
                 for (var i = 0; i <= 5; i++)
@@ -187,8 +251,9 @@ public sealed partial class SkiaRenderer
                             for (var j = 1; j < segment.Count; j++)
                             {
                                 if (!options.Smooth && chart.Kind != WorksheetChartKind.SmoothLine) { path.LineTo(segment[j]); continue; }
-                                var a = segment[Math.Max(0, j - 2)]; var from = segment[j - 1]; var to = segment[j]; var d = segment[Math.Min(segment.Count - 1, j + 1)];
-                                path.CubicTo(from.X + (to.X - a.X) / 6, from.Y + (to.Y - a.Y) / 6, to.X - (d.X - from.X) / 6, to.Y - (d.Y - from.Y) / 6, to.X, to.Y);
+                                var from = segment[j - 1]; var to = segment[j];
+                                var start = ControlOffset(segment, j - 1); var end = ControlOffset(segment, j);
+                                path.CubicTo(from.X + start.X, from.Y + start.Y, to.X - end.X, to.Y - end.Y, to.X, to.Y);
                             }
                             paint.Style = SKPaintStyle.Stroke; paint.Color = ChartColor(data.Color); paint.StrokeWidth = (float)options.LineWidth; if (paint.StrokeWidth > 0) { using var built = path.Detach(); canvas.DrawPath(built, paint); } paint.Style = SKPaintStyle.Fill;
                         }

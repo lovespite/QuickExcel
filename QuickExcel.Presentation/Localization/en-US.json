@@ -800,6 +800,7 @@
   "移动但不缩放": "Move but don't size with cells",
   "固定位置和尺寸": "Keep position and size fixed",
   "插入新图表": "Insert New Chart",
+  "簇状条形图": "Clustered Bar",
   "簇状柱形图": "Clustered Column",
   "折线图": "Line",
   "饼图": "Pie",

@@ -466,17 +466,24 @@ internal static class TypedWorkbookXml
         return result;
     }
 
-    public static byte[] Write(WorkbookSnapshot snapshot, bool valuesOnly, CancellationToken cancellationToken)
+    public static byte[] Write(WorkbookSnapshot snapshot, bool valuesOnly, CancellationToken cancellationToken, bool recoveryOverlay = false)
     {
         if (!valuesOnly && snapshot.FileState?.FormulaReadOnly == true) throw new InvalidOperationException(MessageText.Get(WorkbookFileState.FormulaReadOnlyMessage));
         if (!valuesOnly && snapshot.Sheets.Any(s => s.Cells.Values.Any(c => c.Content.DynamicArray &&
             (c.Calculation is not { State: CalculationState.Fresh or CalculationState.Error } cache || cache.InputRevision != snapshot.Revision))))
             throw new InvalidOperationException("动态数组结果尚未完成本轮重算，请重算后保存公式文件；旧溢出区域不能作为新的可编辑数据写出。");
         long allocation = snapshot.Styles.Length * 2048L, imageBytes = 0;
+        // Only the current sheet's cell XML tree is live. Other sheet parts are
+        // retained as UTF-8 byte arrays and charged at their actual size below.
+        var cellAllocations = new Dictionary<SheetId, long>();
+        // Repeated plain literals can otherwise multiply XML/text costs on re-import.
+        var shared = new Dictionary<string, int>(StringComparer.Ordinal);
+        var compactText = snapshot.Sheets.Sum(s => s.Cells.Count) >= 100_000;
         foreach (var sheet in snapshot.Sheets)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            allocation += sheet.Cells.Count * 1280L + (sheet.Rows.Count + sheet.Columns.Count + sheet.Data.ExcelColumnBands.Length) * 256L;
+            long cellAllocation = sheet.Cells.Count * 1280L;
+            allocation += (sheet.Rows.Count + sheet.Columns.Count + sheet.Data.ExcelColumnBands.Length) * 256L;
             allocation += sheet.Data.Charts.Sum(c => c.EstimatedBytes * 4);
             foreach (var filter in sheet.Data.AllFilters)
                 allocation += (filter.Range.Bottom - filter.Range.Top + 1L) * 256L + filter.Columns.Values.Sum(c =>
@@ -488,21 +495,35 @@ internal static class TypedWorkbookXml
                 allocation += sort.Keys.Sum(k => 1024L + k.CustomOrder.Sum(v => (long)v.Length) * 8L);
             foreach (var cell in sheet.Cells.Values)
             {
-                if (cell.Content.Kind == CellContentKind.Formula) allocation += cell.Content.FormulaText.Length * 4L;
-                if (cell.Value.Kind == CellValueKind.Text) allocation += cell.Value.TextValue.Length * 8L;
-                if (cell.Content.RichText is { } rich) allocation += RichAllocation(rich);
+                if (cell.Content.Kind == CellContentKind.Formula) cellAllocation += cell.Content.FormulaText.Length * 4L;
+                if (cell.Value.Kind == CellValueKind.Text) cellAllocation += cell.Value.TextValue.Length * 8L;
+                if (compactText && cell.Content.Kind == CellContentKind.Literal && cell.Value.Kind == CellValueKind.Text &&
+                    cell.Content.RichText is null && cell.Content.PhoneticProperties is null && cell.SpillOwner is null)
+                {
+                    var text = cell.Value.TextValue;
+                    if (shared.ContainsKey(text)) shared[text] = 1;
+                    else if (shared.Count < 65_536) shared.Add(text, 0);
+                }
+                if (cell.Content.RichText is { } rich) cellAllocation += RichAllocation(rich);
             }
             foreach (var link in sheet.Annotations.Links.Values)
                 allocation += 512L + 8L * (link.Target?.Length ?? 0) + 8L * (link.Location?.Length ?? 0) + 8L * (link.Display?.Length ?? 0) + 8L * (link.Tooltip?.Length ?? 0);
             foreach (var note in sheet.Annotations.Notes.Values) allocation += 512L + note.Author.Length * 8L + note.Text.Text.Length * 8L + RichAllocation(note.Text);
             foreach (var comment in sheet.Data.ThreadComments) allocation += 512L + 8L * (comment.Content.Length + comment.Author.Length + (comment.UserId?.Length ?? 0) + (comment.ProviderId?.Length ?? 0));
+            cellAllocations.Add(sheet.Id, cellAllocation);
             imageBytes += sheet.Images.Sum(image => (long)image.Data.Length);
             imageBytes += sheet.Printing.PrinterSettings.Length;
             imageBytes += sheet.Annotations.NoteDrawing.Length;
         }
-        if (allocation > FileReadBudget.MaxParsedBytes || imageBytes > FileReadBudget.MaxFileBytes)
+        if (allocation + cellAllocations.Values.Max() > FileReadBudget.MaxParsedBytes || imageBytes > FileReadBudget.MaxFileBytes)
             throw new InvalidDataException("写出 XML/图片预算超限，请缩小工作簿。");
         var parts = new Dictionary<string, byte[]>();
+        // A sparse recovery overlay has incomplete ranges and may contain pending edits.
+        // Keep chart definitions but never derive cached points from those partial ranges.
+        var chartSource = recoveryOverlay
+            ? new WorkbookSnapshot(snapshot.DocumentId, snapshot.Revision, snapshot.DateSystem,
+                snapshot.Sheets.Select(s => new WorksheetSnapshot(s.Id, s.Name)))
+            : snapshot;
         var officeMetadata = new XlsxOfficeMetadata.Writer(snapshot, cancellationToken);
         var workbook = new XElement(Main + "workbook", new XAttribute(XNamespace.Xmlns + "r", Rel),
             new XElement(Main + "workbookPr", new XAttribute("date1904", snapshot.DateSystem == ExcelDateSystem.Mac1904 ? 1 : 0)));
@@ -516,6 +537,25 @@ internal static class TypedWorkbookXml
         Override("xl/workbook.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml");
         Override("xl/styles.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml");
         rels.Add(Relationship("styles", "styles", "styles.xml"));
+        if (shared.Count > 0)
+        {
+            if (shared.Where(p => p.Value != 0).Sum(p => 512L + p.Key.Length * 8L) + allocation > FileReadBudget.MaxParsedBytes)
+                throw new InvalidDataException("写出共享字符串预算超限。");
+            var strings = new XElement(Main + "sst");
+            var index = 0;
+            foreach (var (text, repeated) in shared.ToArray())
+            {
+                if (repeated == 0) { shared.Remove(text); continue; }
+                shared[text] = index++;
+                strings.Add(new XElement(Main + "si", XlsxCellText.Text(text)));
+            }
+            if (index > 0)
+            {
+                parts["xl/sharedStrings.xml"] = XmlBytes(new XDocument(strings));
+                rels.Add(Relationship("sharedStrings", "sharedStrings", "sharedStrings.xml"));
+                Override("xl/sharedStrings.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml");
+            }
+        }
         var richErrorKeys = XlsxRichErrors.Write(snapshot, parts, rels, types);
         if (!valuesOnly) XlsxDynamicArrays.Write(snapshot, parts, rels, types);
         var rootRels = new XElement(PackageRel + "Relationships", Relationship("workbook", "officeDocument", "xl/workbook.xml"));
@@ -562,6 +602,8 @@ internal static class TypedWorkbookXml
                         b.Format.Width.HasValue ? new XAttribute("customWidth", 1) : null, new XAttribute("hidden", b.Format.Hidden ? 1 : 0),
                         new XAttribute("style", b.Format.StyleId), b.Format.BestFit ? new XAttribute("bestFit", 1) : null,
                         b.Format.OutlineLevel > 0 ? new XAttribute("outlineLevel", b.Format.OutlineLevel) : null, b.Format.Collapsed ? new XAttribute("collapsed", 1) : null))));
+            if (allocation + cellAllocations[sheet.Id] + parts.Values.Sum(p => (long)p.Length) > FileReadBudget.MaxParsedBytes)
+                throw new InvalidDataException("写出 XML/图片预算超限，请缩小工作簿。");
             var data = new XElement(Main + "sheetData");
             var grouped = sheet.Cells.GroupBy(c => c.Key.Row).ToDictionary(g => g.Key, g => g.OrderBy(c => c.Key.Column));
             foreach (var rowIndex in grouped.Keys.Union(sheet.Rows.Keys).Union(filteredRows).Order())
@@ -571,8 +613,9 @@ internal static class TypedWorkbookXml
                 if (sheet.Rows.TryGetValue(rowIndex, out var metadata))
                 {
                     if (metadata.Height.HasValue) row.Add(new XAttribute("ht", metadata.Height.Value * 0.75), new XAttribute("customHeight", 1));
-                    row.Add(new XAttribute("hidden", metadata.Hidden ? 1 : 0), new XAttribute("s", metadata.StyleId),
-                        new XAttribute("customFormat", metadata.ApplyStyle ? 1 : 0));
+                    if (metadata.Hidden) row.Add(new XAttribute("hidden", 1));
+                    if (metadata.StyleId != 0 || metadata.ApplyStyle || metadata == new RowMetadata()) row.Add(new XAttribute("s", metadata.StyleId));
+                    if (metadata.ApplyStyle) row.Add(new XAttribute("customFormat", 1));
                     if (metadata.OutlineLevel > 0) row.Add(new XAttribute("outlineLevel", metadata.OutlineLevel));
                     if (metadata.Collapsed) row.Add(new XAttribute("collapsed", 1));
                     if (metadata.Descent is { } rowDescent) row.Add(new XAttribute(XlsxOfficeMetadata.Ac + "dyDescent", rowDescent));
@@ -581,7 +624,7 @@ internal static class TypedWorkbookXml
                 if (grouped.TryGetValue(rowIndex, out var rowCells))
                     foreach (var (position, cell) in rowCells)
                     {
-                        var xml = WriteCell(position, cell, valuesOnly, richErrorKeys);
+                        var xml = WriteCell(position, cell, valuesOnly, richErrorKeys, shared);
                         if (cell.Content.PhoneticProperties is { } preference) xml.Element(Main + "is")?.Add(FontPreference(preference));
                         row.Add(xml);
                     }
@@ -606,7 +649,7 @@ internal static class TypedWorkbookXml
             XlsxPrinting.WriteSheet(sheet.Printing, root);
             XlsxOfficeMetadata.WriteIgnoredErrors(sheet, root);
             TypedImages.Write(sheet, i + 1, parts, root, types);
-            XlsxCharts.Write(snapshot, sheet, i + 1, parts, root, types);
+            XlsxCharts.Write(chartSource, sheet, i + 1, parts, root, types);
             XlsxPrinting.WritePrinter(sheet.Printing, i + 1, parts, types);
             XlsxAnnotations.Write(sheet.Annotations, i + 1, parts, root, types);
             XlsxTables.Write(sheet, i + 1, parts, root, types, stylePackage.Styles.Root!, valuesOnly);
@@ -683,7 +726,7 @@ internal static class TypedWorkbookXml
     private static long RichAllocation(RichCellText rich) => rich.Runs.Sum(run => 512L +
         ((run.Font?.Name?.Length ?? 0) + (run.Font?.EastAsianName?.Length ?? 0)) * 8L);
 
-    private static XElement WriteCell(CellPosition position, CellSnapshot cell, bool valuesOnly, IReadOnlyDictionary<XlsxRichErrors.ErrorKey,int> richErrorKeys)
+    private static XElement WriteCell(CellPosition position, CellSnapshot cell, bool valuesOnly, IReadOnlyDictionary<XlsxRichErrors.ErrorKey,int> richErrorKeys, Dictionary<string, int> shared)
     {
         var result = new XElement(Main + "c", new XAttribute("r", Reference(position)), new XAttribute("s", cell.Content.StyleId));
         var formula = !valuesOnly && cell.Content.Kind == CellContentKind.Formula;
@@ -706,6 +749,12 @@ internal static class TypedWorkbookXml
         {
             case CellValueKind.Blank: if (formula) result.Add(new XElement(Main + "v")); break;
             case CellValueKind.Text:
+                if (!formula && cell.Content.RichText is null && cell.Content.PhoneticProperties is null && shared.TryGetValue(value.TextValue, out var index))
+                {
+                    result.SetAttributeValue("t", "s");
+                    result.Add(new XElement(Main + "v", index));
+                    break;
+                }
                 result.SetAttributeValue("t", formula ? "str" : "inlineStr");
                 result.Add(formula ? new XElement(Main + "v", Encode(value.TextValue)) : cell.Content.RichText is { } rich ? XlsxCellText.Write(Main + "is", rich) : new XElement(Main + "is", XlsxCellText.Text(value.TextValue))); break;
             case CellValueKind.Number: result.Add(new XElement(Main + "v", value.NumberValue.ToString("R", CultureInfo.InvariantCulture))); break;

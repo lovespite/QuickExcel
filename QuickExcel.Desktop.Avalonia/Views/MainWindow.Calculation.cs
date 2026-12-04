@@ -50,6 +50,11 @@ public sealed partial class MainWindow
         session.UserFilePicker = (request, begin, token) => SelectScriptFilesAsync(session, request, begin, token);
         _calculationTimer.Stop(); _calculationPending = false; _calculationFailure = null;
         _dataTables.Clear(); _tablesPending = false;
+        if (!Document.IsReadOnly && ChartData.NeedsCalculation(Document.Snapshot))
+        {
+            _calculationPending = true;
+            ScheduleCalculation();
+        }
     }
     private void OnDocumentChanged(object? sender, DocumentChange change)
     {

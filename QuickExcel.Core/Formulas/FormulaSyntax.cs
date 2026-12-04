@@ -19,7 +19,7 @@ public sealed record LetNode(IReadOnlyList<LetBinding> Bindings, FormulaNode Bod
 public sealed record ReferenceNode(string? Sheet, int Row, int Column, int EndRow, int EndColumn,
     bool ColumnAbsolute = false, bool RowAbsolute = false, bool EndColumnAbsolute = false,
     bool EndRowAbsolute = false, bool IsRange = false, bool WholeColumns = false,
-    FormulaNode? SourceExpression = null) : FormulaNode
+    FormulaNode? SourceExpression = null, bool WholeRows = false) : FormulaNode
 {
     public bool Contains(int row, int column) => row >= Row && row <= EndRow && column >= Column && column <= EndColumn;
 }
@@ -192,10 +192,10 @@ public static class FormulaSyntax
     private static string PrintReference(ReferenceNode r)
     {
         if (r.SourceExpression is not null) return Print(r.SourceExpression);
-        string End(int row, int col, bool ca, bool ra) => (ca ? "$" : "") + ColumnName(col)
+        string End(int row, int col, bool ca, bool ra) => (r.WholeRows ? "" : (ca ? "$" : "") + ColumnName(col))
             + (r.WholeColumns ? "" : (ra ? "$" : "") + (row + 1).ToString(CultureInfo.InvariantCulture));
         return SheetPrefix(r.Sheet) + End(r.Row, r.Column, r.ColumnAbsolute, r.RowAbsolute)
-            + (r.IsRange || r.WholeColumns ? ":" + End(r.EndRow, r.EndColumn, r.EndColumnAbsolute, r.EndRowAbsolute) : "");
+            + (r.IsRange || r.WholeColumns || r.WholeRows ? ":" + End(r.EndRow, r.EndColumn, r.EndColumnAbsolute, r.EndRowAbsolute) : "");
     }
 
     private static FunctionNode LetFunction(LetNode let) => new("LET", let.Bindings
@@ -303,7 +303,7 @@ public static class FormulaSyntax
             else if (first.Kind == "text") left = new ValueNode(CellValue.FromText(first.Text));
             else if (first.Kind == "table") left = StructuredReferences.Parse(first.Text);
             else if (first.Kind == "error") { CellInput.TryFromErrorText(first.Text, out var error); left = new ValueNode(error); }
-            else if (first.Kind == "number" && Current.Kind != "!")
+            else if (first.Kind == "number" && Current.Kind is not ("!" or ":"))
                 left = new ValueNode(CellValue.FromNumber(double.Parse(first.Text, NumberStyles.Float, CultureInfo.InvariantCulture)));
             else if (first.Kind is "word" or "quoted" or "number") left = Identifier(first, depth);
             else throw new FormatException("公式缺少表达式。");
@@ -334,7 +334,7 @@ public static class FormulaSyntax
             // Excel retains the sheet qualifier when a structural deletion removes the referenced address.
             if (sheet is not null && token.Kind == "error" && token.Text.Equals("#REF!", StringComparison.OrdinalIgnoreCase))
                 return new ValueNode(CellValue.FromError(CellErrorCode.Reference));
-            if (token.Kind != "word") throw new FormatException("工作表引用缺少地址。");
+            if (token.Kind != "word" && !(token.Kind == "number" && Current.Kind == ":")) throw new FormatException("工作表引用缺少地址。");
             if (Current.Kind == "table") return StructuredReferences.Parse(Take().Text, token.Text, sheet);
             if (Current.Kind == "(" && sheet is null)
             {
@@ -361,7 +361,7 @@ public static class FormulaSyntax
             }
             if (sheet is null && token.Text.Equals("TRUE", StringComparison.OrdinalIgnoreCase)) return new ValueNode(CellValue.FromBoolean(true));
             if (sheet is null && token.Text.Equals("FALSE", StringComparison.OrdinalIgnoreCase)) return new ValueNode(CellValue.FromBoolean(false));
-            var first = Endpoint(token.Text);
+            var first = Endpoint(token.Text, Current.Kind == ":");
             if (first is null) return new NameNode(token.Text, sheet);
             if (Current.Kind != ":")
             {
@@ -373,15 +373,24 @@ public static class FormulaSyntax
             Take();
             var end = Take();
             if (Current.Kind == "!") { Take(); if (!string.Equals(end.Text, sheet, StringComparison.OrdinalIgnoreCase)) throw new FormatException("不支持跨工作表的三维区域。"); end = Take(); }
-            var second = Endpoint(end.Text) ?? throw new FormatException("区域结束地址无效。");
+            if (end.Kind is not ("word" or "number")) throw new FormatException("区域结束地址无效。");
+            var second = Endpoint(end.Text, true) ?? throw new FormatException("区域结束地址无效。");
             var a = first.Value; var b = second;
-            if ((a.Row < 0) != (b.Row < 0) || b.Row < a.Row || b.Col < a.Col) throw new FormatException("区域端点顺序或维度无效。");
-            return new ReferenceNode(sheet, Math.Max(0, a.Row), a.Col, a.Row < 0 ? WorkbookLimits.MaxRows - 1 : b.Row,
-                b.Col, a.Ca, a.Ra, b.Ca, b.Ra, true, a.Row < 0);
+            if ((a.Row < 0) != (b.Row < 0) || (a.Col < 0) != (b.Col < 0) || b.Row < a.Row || b.Col < a.Col) throw new FormatException("区域端点顺序或维度无效。");
+            return new ReferenceNode(sheet, Math.Max(0, a.Row), Math.Max(0, a.Col), a.Row < 0 ? WorkbookLimits.MaxRows - 1 : b.Row,
+                a.Col < 0 ? WorkbookLimits.MaxColumns - 1 : b.Col, a.Ca, a.Ra, b.Ca, b.Ra, true, a.Row < 0, WholeRows: a.Col < 0);
         }
 
-        private static (int Row, int Col, bool Ca, bool Ra)? Endpoint(string text)
+        private static (int Row, int Col, bool Ca, bool Ra)? Endpoint(string text, bool rangeEndpoint)
         {
+            var digits = text.AsSpan(text.StartsWith('$') ? 1 : 0);
+            if (rangeEndpoint && !digits.IsEmpty && char.IsAsciiDigit(digits[0]))
+            {
+                if (digits[0] == '0' || !int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ||
+                    number > WorkbookLimits.MaxRows)
+                    throw new FormatException("整行引用的行号无效或超过支持的坐标范围。");
+                return (number - 1, -1, false, text.StartsWith('$'));
+            }
             var match = CellPattern.Match(text);
             var whole = !match.Success;
             if (whole) match = ColumnPattern.Match(text);

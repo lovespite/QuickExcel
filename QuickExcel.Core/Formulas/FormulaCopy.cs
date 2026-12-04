@@ -11,13 +11,13 @@ public static class FormulaCopy
         var expression = FormulaSyntax.Map(FormulaSyntax.Parse(formula), node =>
         {
             if (node is not ReferenceNode r) return node;
-            if (transpose && r.WholeColumns)
-                throw new NotSupportedException("整列引用转置需要整行引用语义，暂不支持；整批操作未应用。");
+            if (transpose && (r.WholeColumns || r.WholeRows))
+                throw new NotSupportedException("暂不支持转置整行或整列引用；整批操作未应用。");
             if (transpose && (r.RowAbsolute || r.ColumnAbsolute) && (!r.IsRange || r.EndRowAbsolute || r.EndColumnAbsolute)) return node;
             (int Row, int Column) Map(int row, int column, bool rowAbsolute, bool columnAbsolute) => transpose
                 ? (destination.Row + column - source.Column, destination.Column + row - source.Row)
                 : (row + (rowAbsolute || r.WholeColumns ? 0 : destination.Row - source.Row),
-                    column + (columnAbsolute ? 0 : destination.Column - source.Column));
+                    column + (columnAbsolute || r.WholeRows ? 0 : destination.Column - source.Column));
             var first = Map(r.Row, r.Column, r.RowAbsolute, r.ColumnAbsolute);
             var last = r.IsRange ? Map(r.EndRow, r.EndColumn, r.EndRowAbsolute, r.EndColumnAbsolute) : first;
             var outside = first.Row < 0 || last.Row < 0 || first.Column < 0 || last.Column < 0 ||

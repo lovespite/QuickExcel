@@ -9,12 +9,12 @@ internal sealed partial class ScriptModelAdapter
 {
     private static WorksheetChartKind ChartKind(JsonElement value) => EnumName("ChartType", value) switch
     {
-        "columnClustered" => WorksheetChartKind.Column, "line" => WorksheetChartKind.Line, "pie" => WorksheetChartKind.Pie,
+        "barClustered" => WorksheetChartKind.Bar, "columnClustered" => WorksheetChartKind.Column, "line" => WorksheetChartKind.Line, "pie" => WorksheetChartKind.Pie,
         "xyscatter" => WorksheetChartKind.Scatter, "waterfall" => WorksheetChartKind.Waterfall, "funnel" => WorksheetChartKind.Funnel,
         _ => throw Unsupported("此图表类型尚未建模。")
     };
     private static int ChartType(WorksheetChartKind kind) => EnumNumber("ChartType", kind switch
-    { WorksheetChartKind.Column => "columnClustered", WorksheetChartKind.Line or WorksheetChartKind.SmoothLine => "line", WorksheetChartKind.Pie => "pie", WorksheetChartKind.Scatter => "xyscatter", WorksheetChartKind.Waterfall => "waterfall", _ => "funnel" });
+    { WorksheetChartKind.Bar => "barClustered", WorksheetChartKind.Column => "columnClustered", WorksheetChartKind.Line or WorksheetChartKind.SmoothLine => "line", WorksheetChartKind.Pie => "pie", WorksheetChartKind.Scatter => "xyscatter", WorksheetChartKind.Waterfall => "waterfall", _ => "funnel" });
     private static void SeriesBy(JsonElement[] args, int at)
     { if (args.Length > at && args[at].ValueKind != JsonValueKind.Null && EnumName("ChartSeriesBy", args[at]) == "rows") throw Unsupported("图表目前按列组织系列；首行标题、首列分类。"); }
     private object ChartHandle(WorksheetSnapshot sheet, WorksheetChart chart) => Handle("Chart", new Dictionary<string, object?> { ["sheetId"] = sheet.Id.ToString(), ["chartId"] = chart.ScriptId.ToString() });

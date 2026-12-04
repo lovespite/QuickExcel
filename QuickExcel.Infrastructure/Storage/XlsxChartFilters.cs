@@ -210,14 +210,14 @@ internal static partial class XlsxCharts
                 else
                 {
                     if (point.Element(Chart + "spPr") is { } shape) exceptions.Add(new XElement(Chart15 + "categoryFilterException", new XElement(Chart15 + "sqref", PointReference(s.Values, original, original).TrimStart('=')), new XElement(shape) { Name = Chart15 + "spPr" },
-                        model.Kind == WorksheetChartKind.Column ? new XElement(Chart15 + "invertIfNegative", new XAttribute("val", 0)) : null));
+                        model.Kind is WorksheetChartKind.Column or WorksheetChartKind.Bar ? new XElement(Chart15 + "invertIfNegative", new XAttribute("val", 0)) : null));
                     point.Remove();
                 }
             }
             if (exceptions.Count > 0) AddFilterExtension(ser, new XElement(Chart15 + "categoryFilterExceptions", exceptions));
             if (!s.IsFiltered) continue;
             ser.Remove(); ser.Name = Chart15 + "ser";
-            var wrapper = model.Kind switch { WorksheetChartKind.Column => "filteredBarSeries", WorksheetChartKind.Pie => "filteredPieSeries", WorksheetChartKind.Scatter => "filteredScatterSeries", _ => "filteredLineSeries" };
+            var wrapper = model.Kind switch { WorksheetChartKind.Column or WorksheetChartKind.Bar => "filteredBarSeries", WorksheetChartKind.Pie => "filteredPieSeries", WorksheetChartKind.Scatter => "filteredScatterSeries", _ => "filteredLineSeries" };
             AddFilterExtension(graph, new XElement(Chart15 + wrapper, ser));
         }
     }

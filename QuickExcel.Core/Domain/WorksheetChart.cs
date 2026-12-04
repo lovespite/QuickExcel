@@ -4,7 +4,7 @@ using QuickExcel.Formulas;
 
 namespace QuickExcel.Domain;
 
-public enum WorksheetChartKind { Column, Line, Pie, Scatter, SmoothLine, Waterfall, Funnel }
+public enum WorksheetChartKind { Column, Line, Pie, Scatter, SmoothLine, Waterfall, Funnel, Bar }
 public sealed record ChartStylePart(string RelationshipId, string Kind, ImmutableArray<byte> Bytes);
 public sealed record ChartTextStyle(string Color = "FF404040", string? FontFamily = null, double Size = 9, bool Bold = false, bool Italic = false);
 public sealed record ChartAppearance
@@ -47,6 +47,8 @@ public sealed record WorksheetChart
     public ImmutableArray<ChartSeries> Series { get; init; } = [];
     public string? Legend { get; init; } = "r";
     public bool VisibleOnly { get; init; } = true;
+    public string CategoryTitle { get; init; } = "";
+    public string ValueTitle { get; init; } = "";
     public double? Minimum { get; init; }
     public double? Maximum { get; init; }
     public string NumberFormat { get; init; } = "General";
@@ -64,9 +66,10 @@ public sealed record WorksheetChart
     public ImmutableArray<ChartStylePart> StyleParts { get; init; } = [];
     public ImmutableArray<byte> OriginalXml { get; init; } = [];
     public bool IsExtended => Kind is WorksheetChartKind.Waterfall or WorksheetChartKind.Funnel;
-    public long EstimatedBytes => 1024L + OriginalXml.Length + StyleParts.Sum(p => p.Bytes.Length + 128L) + 2L * (Title.Length + NumberFormat.Length + XNumberFormat.Length) + Series.Sum(s => 384L + (s.TotalPoints.Length + s.HiddenPoints.Length) * 4L + s.PointColors.Length * 48L + (s.Name.Length + (s.NameReference?.Length ?? 0) + s.Categories.Length + s.Values.Length) * 2L);
+    public long EstimatedBytes => 1024L + OriginalXml.Length + StyleParts.Sum(p => p.Bytes.Length + 128L) + 2L * (Title.Length + CategoryTitle.Length + ValueTitle.Length + NumberFormat.Length + XNumberFormat.Length) + Series.Sum(s => 384L + (s.TotalPoints.Length + s.HiddenPoints.Length) * 4L + s.PointColors.Length * 48L + (s.Name.Length + (s.NameReference?.Length ?? 0) + s.Categories.Length + s.Values.Length) * 2L);
     public void Validate()
     {
+        WorkbookLimits.ValidateText(CategoryTitle); WorkbookLimits.ValidateText(ValueTitle);
         Anchor.Validate(); WorkbookLimits.ValidateText(Title); WorkbookLimits.ValidateText(NumberFormat); WorkbookLimits.ValidateText(Name);
         if (!Enum.IsDefined(Kind) || Series.IsDefaultOrEmpty || Series.Length > 16 || Kind is WorksheetChartKind.Pie or WorksheetChartKind.Waterfall or WorksheetChartKind.Funnel && Series.Length != 1 ||
             OriginalXml.IsDefault || OriginalXml.Length > 512 * 1024 || Legend is not (null or "l" or "r" or "t" or "b") ||
@@ -102,7 +105,7 @@ public sealed record WorksheetChart
     }
     public static ReferenceNode ParseReference(string formula)
     {
-        if (FormulaSyntax.Parse("=" + formula.TrimStart('=')) is not ReferenceNode r || r.Sheet is null || r.WholeColumns || r.Row != r.EndRow && r.Column != r.EndColumn)
+        if (FormulaSyntax.Parse("=" + formula.TrimStart('=')) is not ReferenceNode r || r.Sheet is null || r.WholeColumns || r.WholeRows || r.Row != r.EndRow && r.Column != r.EndColumn)
             throw new NotSupportedException(MessageText.Get("图表数据必须直接引用本工作簿单张表中的单行或单列区域。"));
         WorkbookLimits.ValidatePosition(r.Row, r.Column); WorkbookLimits.ValidatePosition(r.EndRow, r.EndColumn);
         if (r.EndRow < r.Row || r.EndColumn < r.Column) throw new ArgumentException(MessageText.Get("图表引用反向。"));
@@ -110,7 +113,7 @@ public sealed record WorksheetChart
     }
     public static int Count(ReferenceNode r) => Math.Max(r.EndRow - r.Row + 1, r.EndColumn - r.Column + 1);
     public WorksheetChart MapReferences(Func<string, string> map) => this with { Series = Series.Select(s => s with { NameReference = s.NameReference is null ? null : map(s.NameReference), Categories = map(s.Categories), Values = map(s.Values) }).ToImmutableArray() };
-    public bool ContentEquals(WorksheetChart other) => Name == other.Name && Kind == other.Kind && Title == other.Title && Anchor == other.Anchor && Legend == other.Legend && VisibleOnly == other.VisibleOnly &&
+    public bool ContentEquals(WorksheetChart other) => Name == other.Name && Kind == other.Kind && Title == other.Title && CategoryTitle == other.CategoryTitle && ValueTitle == other.ValueTitle && Anchor == other.Anchor && Legend == other.Legend && VisibleOnly == other.VisibleOnly &&
         Minimum == other.Minimum && Maximum == other.Maximum && NumberFormat == other.NumberFormat && XMinimum == other.XMinimum && XMaximum == other.XMaximum && XNumberFormat == other.XNumberFormat && GapWidth == other.GapWidth && Overlap == other.Overlap &&
         ShowConnectors == other.ShowConnectors && IncreaseColor == other.IncreaseColor && DecreaseColor == other.DecreaseColor && TotalColor == other.TotalColor && Appearance == other.Appearance &&
         (OriginalXml.IsEmpty && StyleParts.IsEmpty || other.OriginalXml.IsEmpty && other.StyleParts.IsEmpty ||

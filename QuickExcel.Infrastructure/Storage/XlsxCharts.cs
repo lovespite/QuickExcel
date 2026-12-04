@@ -54,17 +54,23 @@ internal static partial class XlsxCharts
                     var kinds = plot.Elements().Where(e => e.Name.LocalName.EndsWith("Chart", StringComparison.Ordinal)).ToArray();
                     if (kinds.Length != 1) throw new NotSupportedException("组合或非标准图表");
                     var graph = kinds[0]; var kind = graph.Name.LocalName switch { "barChart" => WorksheetChartKind.Column, "lineChart" => WorksheetChartKind.Line, "pieChart" => WorksheetChartKind.Pie, "scatterChart" => WorksheetChartKind.Scatter, _ => throw new NotSupportedException("此图表类型") };
-                    if (kind == WorksheetChartKind.Column && (Value(graph, "barDir") != "col" || Value(graph, "grouping") is not (null or "clustered")) ||
-                        kind == WorksheetChartKind.Line && Value(graph, "grouping") is not (null or "standard") || Value(graph, "firstSliceAng") is not (null or "0")) throw new NotSupportedException("堆积、水平或旋转图表");
+                    if (kind == WorksheetChartKind.Column && (Value(graph, "barDir") is not ("col" or "bar") || Value(graph, "grouping") is not (null or "clustered")) ||
+                        kind == WorksheetChartKind.Line && Value(graph, "grouping") is not (null or "standard") || Value(graph, "firstSliceAng") is not (null or "0")) throw new NotSupportedException("堆积或旋转图表");
+                    if (kind == WorksheetChartKind.Column && Value(graph, "barDir") == "bar") kind = WorksheetChartKind.Bar;
+                    var valuePosition = kind == WorksheetChartKind.Bar ? "b" : "l";
+                    var categoryPosition = kind == WorksheetChartKind.Bar ? "l" : "b";
                     var unsupported = new HashSet<string>(["trendline", "errBars", "explosion", "dateAx", "serAx", "manualLayout", "logBase", "dispUnits", "majorUnit", "minorUnit", "externalData", "pivotSource", "view3D", "userShapes", "pictureOptions", "multiLvlStrRef", "numLit", "strLit", "titleRef"]);
                     if (xml.Descendants().Any(e => unsupported.Contains(e.Name.LocalName)) || xml.Descendants(Chart + "scaling").Any(e => Value(e, "orientation") is not (null or "minMax")) ||
-                        xml.Descendants(Chart + "dLbls").Elements().Any(e => e.Name.LocalName is "showLegendKey" or "showPercent" or "showBubbleSize" && (string?)e.Attribute("val") is "1" or "true") ||
+                        xml.Descendants(Chart + "dLbls").Elements().Any(e => e.Name.LocalName is "showLegendKey" or "showPercent" && (string?)e.Attribute("val") is "1" or "true") ||
                         xml.Descendants(Chart + "delete").Any(e => (string?)e.Attribute("val") is "1" or "true") || Value(chart, "dispBlanksAs") is not (null or "gap")) throw new NotSupportedException("图表含尚未显示的轴、标记、标签或其他语义");
+                    if (graph.Elements(Chart + "hiLowLines").Any(e => e.Element(Chart + "spPr")?.Element(Art + "ln")?.Element(Art + "noFill") is null))
+                        throw new NotSupportedException("可见高低点连线");
                     // Office's known identity and NA-as-blank extensions carry no source references.
                     foreach (var ext in xml.Descendants(Chart + "ext"))
                     {
                         XNamespace c16 = "http://schemas.microsoft.com/office/drawing/2014/chart", c16r3 = "http://schemas.microsoft.com/office/drawing/2017/03/chart";
                         var child = ext.Elements().FirstOrDefault();
+                        if (IsLabelLeaderExtension(ext)) continue;
                         var valid = (string?)ext.Attribute("uri") switch
                         {
                             "{C3380CC4-5D6E-409C-BE32-E72D297353CC}" => child?.Name == c16 + "uniqueId" && !child.HasElements && Guid.TryParse((string?)child.Attribute("val"), out _),
@@ -104,18 +110,19 @@ internal static partial class XlsxCharts
                             ShowValues = Value(labels, "showVal") is "1" or "true", ShowCategories = Value(labels, "showCatName") is "1" or "true", ShowSeriesName = Value(labels, "showSerName") is "1" or "true" });
                     }
                     var titleNode = chart.Element(Chart + "title");
-                    if (titleNode?.Descendants(Chart + "strRef").Any() == true) throw new NotSupportedException("引用公式的图表标题");
+                    if (chart.Descendants(Chart + "title").Any(t => t.Descendants(Chart + "strRef").Any())) throw new NotSupportedException("引用公式的图表标题");
                     if (kind == WorksheetChartKind.Line && series.Count > 0 && series.All(s => s.Smooth)) kind = WorksheetChartKind.SmoothLine;
-                    var axis = plot.Elements(Chart + "valAx").FirstOrDefault(a => Value(a, "axPos") == "l");
+                    var axis = plot.Elements(Chart + "valAx").FirstOrDefault(a => Value(a, "axPos") == valuePosition);
                     var catAxis = kind == WorksheetChartKind.Scatter ? plot.Elements(Chart + "valAx").FirstOrDefault(a => Value(a, "axPos") == "b") : plot.Element(Chart + "catAx");
                     if (kind != WorksheetChartKind.Pie)
                     {
-                        if (plot.Elements(Chart + "catAx").Count() != (kind == WorksheetChartKind.Scatter ? 0 : 1) || plot.Elements(Chart + "valAx").Count() != (kind == WorksheetChartKind.Scatter ? 2 : 1) || Value(catAxis, "axPos") != "b" || Value(axis, "axPos") != "l" ||
+                        if (plot.Elements(Chart + "catAx").Count() != (kind == WorksheetChartKind.Scatter ? 0 : 1) || plot.Elements(Chart + "valAx").Count() != (kind == WorksheetChartKind.Scatter ? 2 : 1) || Value(catAxis, "axPos") != categoryPosition || Value(axis, "axPos") != valuePosition ||
                             Value(catAxis, "crossAx") != Value(axis, "axId") || Value(axis, "crossAx") != Value(catAxis, "axId")) throw new NotSupportedException("非标准或多组坐标轴");
                     }
                     double? Limit(string name) => Value(axis?.Element(Chart + "scaling"), name) is { } value ? double.Parse(value, CultureInfo.InvariantCulture) : null;
                     var model = new WorksheetChart { Kind = kind, Title = string.Concat(titleNode?.Descendants(Art + "t").Select(t => t.Value) ?? []), Name = (string?)frame.Element(Drawing + "nvGraphicFramePr")?.Element(Drawing + "cNvPr")?.Attribute("name") ?? "", Anchor = XlsxDrawingAnchors.Read(anchor, geometry), Series = [.. series],
                         Legend = chart.Element(Chart + "legend") is null ? null : Value(chart.Element(Chart + "legend"), "legendPos") ?? "r", VisibleOnly = Value(chart, "plotVisOnly") is not ("0" or "false"), Minimum = Limit("min"), Maximum = Limit("max"),
+                        CategoryTitle = TitleText(catAxis?.Element(Chart + "title")), ValueTitle = TitleText(axis?.Element(Chart + "title")),
                         NumberFormat = (string?)axis?.Element(Chart + "numFmt")?.Attribute("formatCode") ?? "General", OriginalXml = [.. raw], StyleParts = styleParts,
                         GapWidth = Value(graph, "gapWidth") is { } gap ? int.Parse(gap, CultureInfo.InvariantCulture) : 150, Overlap = Value(graph, "overlap") is { } overlap ? int.Parse(overlap, CultureInfo.InvariantCulture) : 0,
                         XMinimum = kind == WorksheetChartKind.Scatter && Value(catAxis?.Element(Chart + "scaling"), "min") is { } xmin ? double.Parse(xmin, CultureInfo.InvariantCulture) : null,
@@ -131,6 +138,27 @@ internal static partial class XlsxCharts
         return charts.ToImmutable();
     }
 
+    // Office emits this style even when all labels are off. Preserve it in OriginalXml.
+    private static bool IsLabelLeaderExtension(XElement ext)
+    {
+        if (!string.Equals((string?)ext.Attribute("uri"), "{CE6537A1-D6FC-4f65-9D91-7224C49458BB}", StringComparison.OrdinalIgnoreCase) ||
+            ext.Parent?.Parent?.Name != Chart + "dLbls" || ext.Attributes().Any(a => !a.IsNamespaceDeclaration && a.Name != "uri") ||
+            ext.Element(Chart15 + "showLeaderLines") is not { HasElements: false } show ||
+            show.Attributes().Any(a => !a.IsNamespaceDeclaration && a.Name != "val") ||
+            (string?)show.Attribute("val") is not ("0" or "1" or "false" or "true")) return false;
+        if (ext.Elements().Count() == 1) return true;
+        if (ext.Elements().Count() != 2 || ext.Element(Chart15 + "leaderLines") is not { } lines ||
+            lines.Elements().Count() != 1 || lines.Element(Chart + "spPr") is not { } shape) return false;
+        NoAttributes(lines);
+        NoAttributes(shape);
+        foreach (var element in shape.Descendants())
+        {
+            if (element.Name.Namespace != Art) return false;
+            ValidateDrawingElement(element);
+        }
+        return true;
+    }
+
     private static void ValidateShape(XElement root)
     {
         // A closed schema prevents unmodeled semantics from being silently lost when caches are rebuilt.
@@ -139,20 +167,22 @@ internal static partial class XlsxCharts
             ["chartSpace"] = "date1904 lang roundedCorners style chart printSettings spPr txPr",
             ["chart"] = "title autoTitleDeleted plotArea legend plotVisOnly dispBlanksAs showDLblsOverMax extLst",
             ["title"] = "tx overlay layout spPr txPr", ["tx"] = "rich strRef v", ["plotArea"] = "layout barChart lineChart pieChart scatterChart catAx valAx spPr",
-            ["barChart"] = "barDir grouping varyColors ser dLbls gapWidth overlap axId", ["lineChart"] = "grouping varyColors ser dLbls marker smooth axId",
+            ["barChart"] = "barDir grouping varyColors ser dLbls gapWidth overlap axId", ["lineChart"] = "grouping varyColors ser dLbls hiLowLines marker smooth axId",
             ["scatterChart"] = "scatterStyle varyColors ser dLbls axId",
             ["pieChart"] = "varyColors ser dLbls firstSliceAng", ["ser"] = "idx order tx spPr invertIfNegative marker dPt dLbls cat val xVal yVal smooth extLst",
             ["cat"] = "strRef numRef", ["val"] = "numRef", ["xVal"] = "numRef", ["yVal"] = "numRef", ["strRef"] = "f strCache", ["numRef"] = "f numCache",
             ["strCache"] = "ptCount pt", ["numCache"] = "formatCode ptCount pt", ["pt"] = "v", ["marker"] = "symbol size spPr", ["dPt"] = "idx spPr extLst",
-            ["dLbls"] = "showLegendKey showVal showCatName showSerName showPercent showBubbleSize showLeaderLines dLblPos numFmt spPr txPr separator",
-            ["catAx"] = "axId scaling delete axPos numFmt majorTickMark minorTickMark tickLblPos crossAx crosses auto lblAlgn lblOffset noMultiLvlLbl spPr txPr",
-            ["valAx"] = "axId scaling delete axPos majorGridlines numFmt majorTickMark minorTickMark tickLblPos crossAx crosses crossBetween spPr txPr",
+            ["dLbls"] = "showLegendKey showVal showCatName showSerName showPercent showBubbleSize showLeaderLines dLblPos numFmt spPr txPr separator extLst",
+            ["catAx"] = "axId scaling delete axPos title numFmt majorTickMark minorTickMark tickLblPos crossAx crosses auto lblAlgn lblOffset noMultiLvlLbl spPr txPr",
+            ["valAx"] = "axId scaling delete axPos majorGridlines title numFmt majorTickMark minorTickMark tickLblPos crossAx crosses crossBetween spPr txPr",
             ["scaling"] = "orientation max min", ["legend"] = "legendPos overlay layout spPr txPr", ["printSettings"] = "headerFooter pageMargins pageSetup",
-            ["layout"] = "", ["majorGridlines"] = "spPr", ["headerFooter"] = "", ["pageMargins"] = "", ["pageSetup"] = ""
+            ["hiLowLines"] = "spPr", ["layout"] = "", ["majorGridlines"] = "spPr", ["headerFooter"] = "", ["pageMargins"] = "", ["pageSetup"] = ""
         };
         var leaves = "date1904 lang roundedCorners style autoTitleDeleted overlay plotVisOnly dispBlanksAs showDLblsOverMax barDir grouping varyColors gapWidth overlap smooth firstSliceAng axId idx order invertIfNegative symbol size scatterStyle dLblPos separator ptCount f v formatCode showLegendKey showVal showCatName showSerName showPercent showBubbleSize showLeaderLines delete axPos majorTickMark minorTickMark tickLblPos crossAx crosses auto lblAlgn lblOffset noMultiLvlLbl crossBetween orientation max min legendPos numFmt".Split(' ').ToHashSet();
         foreach (var e in root.DescendantsAndSelf())
         {
+            if (e.Name == Chart + "extLst" && e.Elements().Any(child => child.Name != Chart + "ext"))
+                throw new NotSupportedException("未知图表扩展结构");
             if (e.Ancestors(Chart + "extLst").Any() || e.Name == Chart + "extLst") continue;
             if (e.Name.Namespace == Chart)
             {

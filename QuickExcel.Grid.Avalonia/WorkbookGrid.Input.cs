@@ -48,6 +48,7 @@ public sealed partial class WorkbookGrid
         if (!CanSelectRanges(captured, current)) return;
         if (!Commit() || !(BeforeSelection?.Invoke() ?? true)) return;
         ClearDrawingObjectSelection();
+        _selectionAxis = captured.Length == 1 ? captured[0].WholeAxis : null;
         _selection.Set(captured.Select(r => ExpandSelection(new(r.Top, r.Left, r.Bottom, r.Right))));
         _current = current; _anchor = current; IncludeSelectionExtent(); _overlay.InvalidateVisual(); PrepareEditor(false); SelectionChanged?.Invoke();
     }
@@ -109,16 +110,19 @@ public sealed partial class WorkbookGrid
                 if (selectedAxis)
                     SelectRanges(SelectionRanges, header.Axis == SheetAxis.Row ? new(header.Index, _current.Column) : new(_current.Row, header.Index));
                 else if (header.Axis == SheetAxis.Row)
-                    SelectRange(new(header.Index, 0, header.Index, _columns.Count - 1), new(header.Index, _current.Column));
-                else SelectRange(new(0, header.Index, _rows.Count - 1, header.Index), new(_current.Row, header.Index));
+                    SelectRange(new(header.Index, 0, header.Index, _columns.Count - 1) { WholeAxis = SheetAxis.Row }, new(header.Index, _current.Column));
+                else SelectRange(new(0, header.Index, _rows.Count - 1, header.Index) { WholeAxis = SheetAxis.Column }, new(_current.Row, header.Index));
                 IsContextSelectionBlocked = (header.Axis == SheetAxis.Row ? _current.Row : _current.Column) != header.Index;
             }
             else if (Hit(point) is { } target && !_selection.Contains(new(target.Row, target.Column))) Select(target);
             return;
         }
         if (!properties.IsLeftButtonPressed) return;
-        if (Hit(point) is { } reference && ReferenceRequested?.Invoke(new(reference.Row, reference.Column, reference.Row, reference.Column)) == true)
+        var axisHit = HeaderHit(point);
+        var pick = axisHit is { } h ? (h.Axis == SheetAxis.Row ? new CellPosition(h.Index, 0) : new CellPosition(0, h.Index)) : Hit(point);
+        if (pick is { } reference && ReferenceRequested?.Invoke(ReferenceRange(reference, reference, axisHit?.Axis)) == true)
         {
+            _dragAxis = axisHit?.Axis;
             _referenceGesture = _dragging = true; _referenceAnchor = reference; _dragPoint = point;
             e.Pointer.Capture(_canvas); e.Handled = true; RequestDragFrame(); return;
         }
@@ -165,11 +169,22 @@ public sealed partial class WorkbookGrid
         if (e.ClickCount == 2 && _dragAxis is null) { BeginEdit(); e.Handled = true; return; }
         _dragging = true; CellEditor.IsVisible = false; e.Pointer.Capture(_canvas); e.Handled = true; RequestDragFrame();
     }
+    private GridRange ReferenceRange(CellPosition anchor, CellPosition end, SheetAxis? axis)
+    {
+        var range = GridRange.Between(anchor, end);
+        return axis switch
+        {
+            SheetAxis.Row => range with { Left = 0, Right = _columns.Count - 1, WholeAxis = axis },
+            SheetAxis.Column => range with { Top = 0, Bottom = _rows.Count - 1, WholeAxis = axis },
+            _ => range
+        };
+    }
+
     private void UpdateDragSelection(CellPosition cell, bool initial = false)
     {
         if (_referenceGesture)
         {
-            var reference = GridRange.Between(_referenceAnchor, cell); ReferenceRequested?.Invoke(reference);
+            var reference = ReferenceRange(_referenceAnchor, cell, _dragAxis); ReferenceRequested?.Invoke(reference);
             _scrollExtent.Include(reference.Bottom, reference.Right); UpdateScrollbars(); return;
         }
         if (_fillSource is { } source)
@@ -190,6 +205,7 @@ public sealed partial class WorkbookGrid
         };
         if (_addSelection) { _selection.Set(_dragBase); if (initial) _selection.Toggle(range); else _selection.Add(range); }
         else _selection.Set(range);
+        _selectionAxis = !_addSelection ? _dragAxis : null;
         // Keep raw hit coordinates for range expansion and header boundaries, but
         // cell editing/navigation always belongs to the merged cell's anchor.
         _current = _dragAxis is null ? CellAnchor(cell) : cell; IncludeSelectionExtent(); _overlay.InvalidateVisual(); SelectionChanged?.Invoke();

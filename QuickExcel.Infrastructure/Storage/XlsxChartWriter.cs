@@ -38,7 +38,7 @@ internal static partial class XlsxCharts
     private static XElement StandardXml(WorkbookSnapshot book, WorksheetChart model)
     {
         var data = ChartData.Read(book, model with { VisibleOnly = false }, includeFiltered: true);
-        var graphName = model.Kind switch { WorksheetChartKind.Column => "barChart", WorksheetChartKind.Line or WorksheetChartKind.SmoothLine => "lineChart", WorksheetChartKind.Scatter => "scatterChart", _ => "pieChart" };
+        var graphName = model.Kind switch { WorksheetChartKind.Column or WorksheetChartKind.Bar => "barChart", WorksheetChartKind.Line or WorksheetChartKind.SmoothLine => "lineChart", WorksheetChartKind.Scatter => "scatterChart", _ => "pieChart" };
         var prior = model.OriginalXml.IsEmpty ? null : Xml(model.OriginalXml.ToArray(), new(CancellationToken.None)).Root;
         if (prior?.Name == Chart + "chartSpace") NormalizeStandardFilters(prior);
         var root = prior?.Name == Chart + "chartSpace" ? prior : new XElement(Chart + "chartSpace", new XAttribute(XNamespace.Xmlns + "c", Chart), new XAttribute(XNamespace.Xmlns + "a", Art),
@@ -58,8 +58,8 @@ internal static partial class XlsxCharts
             plot.Elements().Where(e => e.Name.LocalName.EndsWith("Chart", StringComparison.Ordinal) || e.Name.LocalName is "catAx" or "valAx").Remove();
             graph = new XElement(Chart + graphName); Put(plot, graph, "layout barChart lineChart pieChart scatterChart catAx valAx spPr extLst");
         }
-        var graphOrder = "barDir grouping scatterStyle varyColors ser dLbls gapWidth overlap marker smooth firstSliceAng axId extLst";
-        if (model.Kind == WorksheetChartKind.Column) { Put(graph, Val("barDir", "col"), graphOrder); Put(graph, Val("grouping", "clustered"), graphOrder); }
+        var graphOrder = "barDir grouping scatterStyle varyColors ser dLbls hiLowLines gapWidth overlap marker smooth firstSliceAng axId extLst";
+        if (model.Kind is WorksheetChartKind.Column or WorksheetChartKind.Bar) { Put(graph, Val("barDir", model.Kind == WorksheetChartKind.Bar ? "bar" : "col"), graphOrder); Put(graph, Val("grouping", "clustered"), graphOrder); }
         if (model.Kind is WorksheetChartKind.Line or WorksheetChartKind.SmoothLine) Put(graph, Val("grouping", "standard"), graphOrder);
         if (model.Kind == WorksheetChartKind.Scatter) Put(graph, Val("scatterStyle", model.Series.Any(s => s.ConnectPoints) ? model.Series.Any(s => s.Smooth) ? "smoothMarker" : "lineMarker" : "marker"), graphOrder);
         Put(graph, Val("varyColors", model.Kind == WorksheetChartKind.Pie ? 1 : 0), graphOrder);
@@ -71,7 +71,7 @@ internal static partial class XlsxCharts
             ser.Elements(Chart + "dPt").Where(p => !int.TryParse(Value(p, "idx"), out var index) || index >= values.Values.Length).Remove();
             Put(ser, Val("idx", i), seriesOrder); Put(ser, Val("order", i), seriesOrder);
             Put(ser, new XElement(Chart + "tx", s.NameReference is { } name ? Cache(name, [values.Name], false, "General") : new XElement(Chart + "v", s.Name)), seriesOrder);
-            if (model.Kind == WorksheetChartKind.Column) Put(ser, Val("invertIfNegative", 0), seriesOrder);
+            if (model.Kind is WorksheetChartKind.Column or WorksheetChartKind.Bar) Put(ser, Val("invertIfNegative", 0), seriesOrder);
             if (ser.Element(Chart + "spPr") is null) Put(ser, model.Kind is WorksheetChartKind.Line or WorksheetChartKind.SmoothLine or WorksheetChartKind.Scatter ?
                 new XElement(Chart + "spPr", new XElement(Art + "ln", new XAttribute("w", (int)Math.Round(s.LineWidth * 9525)), s.ConnectPoints ? Solid(s.Color) : new XElement(Art + "noFill"))) : Shape(Chart, s.Color), seriesOrder);
             if (model.Kind is WorksheetChartKind.Line or WorksheetChartKind.SmoothLine or WorksheetChartKind.Scatter)
@@ -87,7 +87,7 @@ internal static partial class XlsxCharts
                 var after = ser.Elements().LastOrDefault(e => e.Name.LocalName is "idx" or "order" or "tx" or "spPr" or "invertIfNegative" or "marker" or "dPt");
                 if (after is null) ser.AddFirst(node); else after.AddAfterSelf(node);
             }
-            if (model.Kind == WorksheetChartKind.Column)
+            if (model.Kind is WorksheetChartKind.Column or WorksheetChartKind.Bar)
                 foreach (var point in ser.Elements(Chart + "dPt")) Put(point, Val("invertIfNegative", 0), "idx invertIfNegative marker bubble3D explosion spPr pictureOptions extLst");
             var labels = ser.Element(Chart + "dLbls");
             if (labels is not null || s.ShowValues || s.ShowCategories || s.ShowSeriesName)
@@ -102,13 +102,13 @@ internal static partial class XlsxCharts
             var before = graph.Elements().FirstOrDefault(e => Array.IndexOf(graphOrder.Split(' '), e.Name.LocalName) > 4);
             if (before is null) graph.Add(ser); else before.AddBeforeSelf(ser);
         }
-        if (model.Kind == WorksheetChartKind.Column) { Put(graph, Val("gapWidth", model.GapWidth), graphOrder); Put(graph, Val("overlap", model.Overlap), graphOrder); }
+        if (model.Kind is WorksheetChartKind.Column or WorksheetChartKind.Bar) { Put(graph, Val("gapWidth", model.GapWidth), graphOrder); Put(graph, Val("overlap", model.Overlap), graphOrder); }
         if (model.Kind != WorksheetChartKind.Pie)
         {
             var axes = plot.Elements().Where(e => e.Name.LocalName is "catAx" or "valAx").ToArray();
             if (axes.Length == 0)
             {
-                XElement Axis(bool y) => new(Chart + (y || model.Kind == WorksheetChartKind.Scatter ? "valAx" : "catAx"), Val("axId", y ? 200 : 100), new XElement(Chart + "scaling", Val("orientation", "minMax")), Val("delete", 0), Val("axPos", y ? "l" : "b"),
+                XElement Axis(bool y) => new(Chart + (y || model.Kind == WorksheetChartKind.Scatter ? "valAx" : "catAx"), Val("axId", y ? 200 : 100), new XElement(Chart + "scaling", Val("orientation", "minMax")), Val("delete", 0), Val("axPos", y != (model.Kind == WorksheetChartKind.Bar) ? "l" : "b"),
                     y ? new XElement(Chart + "majorGridlines", Shape(Chart, "00FFFFFF", model.Appearance.GridColor)) : null, new XElement(Chart + "numFmt", new XAttribute("formatCode", y ? model.NumberFormat : model.XNumberFormat), new XAttribute("sourceLinked", 0)),
                     Val("majorTickMark", "none"), Val("minorTickMark", "none"), Val("tickLblPos", "nextTo"), TextProperties(Chart, model.Appearance.Axis), Val("crossAx", y ? 100 : 200), Val("crosses", "autoZero"), y || model.Kind == WorksheetChartKind.Scatter ? Val("crossBetween", "between") : Val("auto", 1));
                 var x = Axis(false); var y = Axis(true); var before = plot.Element(Chart + "spPr"); if (before is null) plot.Add(x, y); else before.AddBeforeSelf(x, y);
@@ -116,7 +116,14 @@ internal static partial class XlsxCharts
             }
             foreach (var axis in axes)
             {
-                var y = Value(axis, "axPos") == "l"; var scaling = axis.Element(Chart + "scaling")!;
+                var y = Value(axis, "axPos") == (model.Kind == WorksheetChartKind.Bar ? "b" : "l"); var scaling = axis.Element(Chart + "scaling")!;
+                var axisTitle = y ? model.ValueTitle : model.CategoryTitle;
+                if (axisTitle != TitleText(axis.Element(Chart + "title")))
+                {
+                    axis.Element(Chart + "title")?.Remove();
+                    if (axisTitle.Length > 0) Put(axis, new XElement(Chart + "title", RichTitle(Chart, axisTitle), Val("overlay", 0)),
+                        "axId scaling delete axPos majorGridlines title numFmt majorTickMark minorTickMark tickLblPos spPr txPr crossAx crosses");
+                }
                 foreach (var name in new[] { "min", "max" }) scaling.Element(Chart + name)?.Remove();
                 var min = y ? model.Minimum : model.XMinimum; var max = y ? model.Maximum : model.XMaximum;
                 if (max.HasValue) scaling.Add(Val("max", max.Value)); if (min.HasValue) scaling.Add(Val("min", min.Value));

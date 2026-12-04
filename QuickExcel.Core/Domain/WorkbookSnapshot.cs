@@ -432,8 +432,8 @@ public sealed class WorkbookSnapshot
                 throw new ArgumentException(MessageText.Get("名称或名称作用域无效。"), nameof(definedNames));
             var expression = QuickExcel.Formulas.FormulaSyntax.Parse(name.Formula);
             if (QuickExcel.Formulas.FormulaSyntax.Walk(expression).OfType<QuickExcel.Formulas.ReferenceNode>().Any(r =>
-                r.Sheet is null || !r.ColumnAbsolute || !r.WholeColumns && !r.RowAbsolute ||
-                r.IsRange && (!r.EndColumnAbsolute || !r.WholeColumns && !r.EndRowAbsolute)))
+                r.Sheet is null || !r.WholeRows && !r.ColumnAbsolute || !r.WholeColumns && !r.RowAbsolute ||
+                r.IsRange && (!r.WholeRows && !r.EndColumnAbsolute || !r.WholeColumns && !r.EndRowAbsolute)))
                 throw new ArgumentException(MessageText.Get("名称中的单元格/区域必须使用带表名的绝对引用。"), nameof(definedNames));
         }
         QuickExcel.Core.TableSafety.Validate(this);

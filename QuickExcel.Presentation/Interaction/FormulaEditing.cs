@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using QuickExcel.Core;
 using QuickExcel.Domain;
 using QuickExcel.Formulas;
 
@@ -19,7 +20,7 @@ public sealed record FormulaReferenceMap(IReadOnlyList<FormulaReferenceMark> Ran
 public static class FormulaEditing
 {
     private sealed record Token(int Start, int Length, string Kind, string Text);
-    private static readonly Regex Reference = new(@"\G(?:(?:'(?:''|[^'])*'|[\p{L}_\\][\p{L}\p{N}_.\\]*)!)?(?:\$?[A-Za-z]{1,3}\$?[1-9][0-9]*(?:\s*:\s*\$?[A-Za-z]{1,3}\$?[1-9][0-9]*)?|\$?[A-Za-z]{1,3}\s*:\s*\$?[A-Za-z]{1,3})(?![\p{L}\p{N}_.$\\])", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex Reference = new(@"\G(?:(?:'(?:''|[^'])*'|[\p{L}_\\][\p{L}\p{N}_.\\]*)!)?(?:\$?[A-Za-z]{1,3}\$?[1-9][0-9]*(?:\s*:\s*\$?[A-Za-z]{1,3}\$?[1-9][0-9]*)?|\$?[A-Za-z]{1,3}\s*:\s*\$?[A-Za-z]{1,3}|\$?[1-9][0-9]*\s*:\s*\$?[1-9][0-9]*)(?![\p{L}\p{N}_.$\\])", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     private static bool Word(char c) => char.IsLetterOrDigit(c) || c is '_' or '.' or '$' or '\\';
     private static List<Token> Tokens(string text)
     {
@@ -34,13 +35,13 @@ public static class FormulaEditing
                 while (i < text.Length) { if (text[i++] != '"') continue; if (i < text.Length && text[i] == '"') { i++; continue; } break; }
                 result.Add(new(start, i - start, "text", text[start..i])); continue;
             }
-            if (char.IsAsciiDigit(c) || c == '.' && i + 1 < text.Length && char.IsAsciiDigit(text[i + 1]))
+            if (char.IsAsciiDigit(c) && !Reference.Match(text, i).Success || c == '.' && i + 1 < text.Length && char.IsAsciiDigit(text[i + 1]))
             {
                 i++; while (i < text.Length && (char.IsAsciiDigit(text[i]) || text[i] == '.')) i++;
                 if (i < text.Length && text[i] is 'e' or 'E') { i++; if (i < text.Length && text[i] is '+' or '-') i++; while (i < text.Length && char.IsAsciiDigit(text[i])) i++; }
                 result.Add(new(start, i - start, "number", text[start..i])); continue;
             }
-            if (char.IsLetter(c) || c is '$' or '\'' or '_' or '\\')
+            if (char.IsLetterOrDigit(c) || c is '$' or '\'' or '_' or '\\')
             {
                 var match = Reference.Match(text, i);
                 if (match.Success)
@@ -146,6 +147,7 @@ public static class FormulaEditing
             static (bool Column, bool Row) Cycle(bool col, bool row) => (col, row) switch { (false, false) => (true, true), (true, true) => (false, true), (false, true) => (true, false), _ => (false, false) };
             var a = Cycle(reference.ColumnAbsolute, reference.RowAbsolute); var b = Cycle(reference.EndColumnAbsolute, reference.EndRowAbsolute);
             if (reference.WholeColumns) { a = (!reference.ColumnAbsolute, false); b = (!reference.EndColumnAbsolute, false); }
+            if (reference.WholeRows) { a = (false, !reference.RowAbsolute); b = (false, !reference.EndRowAbsolute); }
             var updated = reference with { ColumnAbsolute = a.Column, RowAbsolute = a.Row, EndColumnAbsolute = b.Column, EndRowAbsolute = b.Row };
             // Preserve the exact sheet spelling and whitespace outside the reference body.
             var prefixLength = token.Text.LastIndexOf('!') + 1;
@@ -175,7 +177,7 @@ public static class FormulaEditing
             var token = Tokens(text).FirstOrDefault(t => t.Kind == "reference" && t.Start <= caret && caret <= t.Start + t.Length);
             if (token is null) return null;
             if (FormulaSyntax.Parse("=" + token.Text) is not ReferenceNode reference) return null;
-            return new(new GridRange(reference.Row, reference.Column, reference.EndRow, reference.EndColumn), reference.Sheet);
+            return new(Selection(reference), reference.Sheet);
         }
         catch (Exception ex) when (ex is FormatException or OverflowException or RegexMatchTimeoutException or ArgumentException) { return null; }
     }
@@ -275,6 +277,13 @@ public static class FormulaEditing
         }
     }
 
-    public static string Address(GridRange range) => FormulaSyntax.ColumnName(range.Left) + (range.Top + 1) +
-        (range.Count == 1 ? "" : ":" + FormulaSyntax.ColumnName(range.Right) + (range.Bottom + 1));
+    public static GridRange Selection(ReferenceNode reference) => new(reference.Row, reference.Column, reference.EndRow, reference.EndColumn)
+    {
+        WholeAxis = reference.WholeColumns ? SheetAxis.Column : reference.WholeRows ? SheetAxis.Row : null
+    };
+
+    public static string Address(GridRange range, string? sheet = null, bool absolute = false) =>
+        FormulaSyntax.Print(new ReferenceNode(sheet, range.Top, range.Left, range.Bottom, range.Right,
+            absolute, absolute, absolute, absolute, range.Count > 1,
+            WholeColumns: range.WholeAxis == SheetAxis.Column, WholeRows: range.WholeAxis == SheetAxis.Row));
 }

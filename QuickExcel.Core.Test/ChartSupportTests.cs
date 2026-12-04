@@ -24,12 +24,13 @@ public sealed class ChartSupportTests : IDisposable
         return new(Guid.NewGuid(), 0, ExcelDateSystem.Windows1900, [sheet]);
     }
     [Theory]
-    [InlineData(WorksheetChartKind.Column)] [InlineData(WorksheetChartKind.Line)] [InlineData(WorksheetChartKind.SmoothLine)]
+    [InlineData(WorksheetChartKind.Bar)] [InlineData(WorksheetChartKind.Column)] [InlineData(WorksheetChartKind.Line)] [InlineData(WorksheetChartKind.SmoothLine)]
     [InlineData(WorksheetChartKind.Scatter)] [InlineData(WorksheetChartKind.Waterfall)] [InlineData(WorksheetChartKind.Funnel)]
     public void NewTypesPreserveDataAndRebuildCachesAfterEdits(WorksheetChartKind kind)
     {
         using var session = new DocumentSession(Book()); var sheet = session.Snapshot.Sheets[0];
         var chart = SetChartCommand.FromRange(sheet, new(0, 0, 3, 1), kind, DrawingGeometry.FromBounds(sheet, new(20, 140, 500, 300), DrawingAnchorKind.OneCell), "Sales");
+        if (kind == WorksheetChartKind.Bar) chart = chart with { CategoryTitle = "Site", ValueTitle = "Count", Maximum = 100 };
         if (kind == WorksheetChartKind.Waterfall) chart = chart with { Series = [chart.Series[0] with { TotalPoints = [2] }] };
         if (kind == WorksheetChartKind.Line) chart = chart with { Series = [chart.Series[0] with { Marker = "diamond", MarkerSize = 7 }] };
         session.Execute(new SetChartCommand(sheet.Id, 0, chart));
@@ -222,6 +223,57 @@ public sealed class ChartSupportTests : IDisposable
         Assert.Equal(File.ReadAllBytes(outputPath), File.ReadAllBytes(copy)); // Idempotent original-package save.
     }
 
+    [Fact]
+    public void RecoveryKeepsOriginalUnsupportedChartAndEditsWithoutReopeningSource()
+    {
+        var path = Path.Combine(_folder, "original.xlsx");
+        var bytes = Fixture("effect");
+        File.WriteAllBytes(path, bytes);
+        var storage = new TypedWorkbookStorage();
+        using var session = new DocumentSession(storage.Open(path));
+        var id = session.Snapshot.Sheets[0].Id;
+        session.Execute(new ClearCellsCommand([new(id, 1, 1)]));
+        session.Execute(new SetCellsCommand([new(new(id, 2, 1), CellContent.FromLiteral(CellValue.FromNumber(77))),
+            new(new(id, 3, 1), CellContent.FromLiteral(CellValue.FromText("new")))]));
+        var store = new WorkbookRecoveryStore(Path.Combine(_folder, "drafts"));
+        using (var lease = store.Start(session.SessionId, session.Snapshot.DocumentId))
+            Assert.Equal(2, lease.Capture(session.Snapshot, path, null, DateTimeOffset.UtcNow).Version);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        File.Delete(path);
+        var restored = store.Recover(Assert.Single(store.Scan().Items));
+        Assert.Equal(bytes, restored.FileState!.OriginalWorkbook.ToArray());
+        Assert.Null(restored.GetSheet(id).GetCell(1, 1));
+        Assert.Equal(1, restored.GetSheet(id).GetCell(1, 0)!.Value.NumberValue);
+        Assert.Equal(77, restored.GetSheet(id).GetCell(2, 1)!.Value.NumberValue);
+        Assert.Equal("new", restored.GetSheet(id).GetCell(3, 1)!.Value.TextValue);
+        Assert.Throws<WorkbookCompatibilityException>(() => storage.Save(path, restored));
+    }
+
+    [Fact]
+    public void OfficeLabelStylesAndInvisibleHighLowLinesSurviveEdits()
+    {
+        var path = Path.Combine(_folder, "labels.xlsx");
+        File.WriteAllBytes(path, Fixture("labels"));
+        var storage = new TypedWorkbookStorage();
+        using var session = new DocumentSession(storage.Open(path));
+        var sheet = session.Snapshot.Sheets[0];
+        Assert.Empty(session.Snapshot.FileState!.CompatibilityIssues);
+        Assert.Equal(WorksheetChartKind.Line, Assert.Single(sheet.Data.Charts).Kind);
+        session.Execute(new SetCellsCommand([new(new(sheet.Id, 1, 1), CellContent.FromLiteral(CellValue.FromNumber(55)))]));
+        storage.Save(path, session.Snapshot);
+        var read = storage.Open(path);
+        var chart = Assert.Single(read.Sheets[0].Data.Charts);
+        var xml = XDocument.Parse(System.Text.Encoding.UTF8.GetString(chart.OriginalXml.AsSpan()));
+        Assert.Single(xml.Descendants(A + "uFillTx"));
+        Assert.Single(xml.Descendants(C + "hiLowLines"));
+        Assert.Single(xml.Descendants(), e => e.Name.LocalName == "leaderLines");
+        Assert.Equal(55, ChartData.Read(read, chart)[0].Values[0]);
+        Assert.False(ChartData.NeedsCalculation(read));
+        session.Execute(new SetCellsCommand([new(new(sheet.Id, 1, 1), CellContent.FromFormula("=1+2"))]));
+        Assert.True(ChartData.NeedsCalculation(session.Snapshot));
+        Assert.Throws<InvalidOperationException>(() => ChartData.Read(session.Snapshot, chart));
+    }
+
     private static byte[] Fixture(string mode = "")
     {
         const string rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -238,6 +290,24 @@ public sealed class ChartSupportTests : IDisposable
             <c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>
             </c:plotArea><c:plotVisOnly val="1"/></c:chart><c:spPr><a:solidFill><a:schemeClr val="tx1"><a:lumMod val="15000"/><a:lumOff val="85000"/></a:schemeClr></a:solidFill><a:effectLst>{(mode == "effect" ? "<a:glow rad=\"100\"/>" : "")}</a:effectLst></c:spPr></c:chartSpace>
             """;
+        if (mode == "labels")
+        {
+            var root = XElement.Parse(chart);
+            root.Descendants(A + "defRPr").Single().Add(new XElement(A + "uFillTx"));
+            var graph = root.Descendants(C + "barChart").Single();
+            graph.Name = C + "lineChart";
+            graph.Elements().Where(e => e.Name.LocalName is "barDir" or "gapWidth" or "overlap").Remove();
+            graph.Element(C + "grouping")!.SetAttributeValue("val", "standard");
+            graph.Element(C + "ser")!.AddAfterSelf(new XElement(C + "hiLowLines",
+                new XElement(C + "spPr", new XElement(A + "ln", new XElement(A + "noFill")))));
+            XNamespace c15 = "http://schemas.microsoft.com/office/drawing/2012/chart";
+            graph.Element(C + "ser")!.Element(C + "cat")!.AddBeforeSelf(new XElement(C + "dLbls",
+                new XElement(C + "showBubbleSize", new XAttribute("val", 1)),
+                new XElement(C + "extLst", new XElement(C + "ext", new XAttribute("uri", "{CE6537A1-D6FC-4f65-9D91-7224C49458BB}"),
+                    new XElement(c15 + "showLeaderLines", new XAttribute("val", 1)),
+                    new XElement(c15 + "leaderLines", new XElement(C + "spPr", new XElement(A + "ln")))))));
+            chart = root.ToString();
+        }
         var styleRelation = $"<Relationship Id=\"style\" Type=\"http://schemas.microsoft.com/office/2011/relationships/{(mode == "unknown" ? "unknownStyle" : "chartStyle")}\" Target=\"{(mode == "external" ? "https://example.invalid/style.xml" : "style1.xml")}\"{(mode == "external" ? " TargetMode=\"External\"" : "")}/>";
         var parts = new Dictionary<string, string>
         {

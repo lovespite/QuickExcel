@@ -77,7 +77,7 @@ public static class ExternalClipboardFormula
         var expression = FormulaSyntax.Parse(formula);
         foreach (var node in FormulaSyntax.Walk(expression))
         {
-            if (node is ReferenceNode r && (r.Sheet is not null || r.ColumnAbsolute || r.RowAbsolute || r.EndColumnAbsolute || r.EndRowAbsolute || r.WholeColumns) ||
+            if (node is ReferenceNode r && (r.Sheet is not null || r.ColumnAbsolute || r.RowAbsolute || r.EndColumnAbsolute || r.EndRowAbsolute || r.WholeColumns || r.WholeRows) ||
                 node is NameNode or StructuredReferenceNode || node is UnaryNode { Operator: "#" or "@" } ||
                 node is FunctionNode f && (!StandardFunctions.Signatures.ContainsKey(f.Name) || f.Name is "INDIRECT" or "OFFSET"))
                 throw new NotSupportedException(MessageText.Get("外部公式含绝对/混合引用或缺少依赖上下文的名称、工作表、函数，无法安全互粘"));

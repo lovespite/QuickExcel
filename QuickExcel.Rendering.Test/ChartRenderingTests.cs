@@ -21,6 +21,18 @@ public sealed class ChartRenderingTests
         using var renderer = new SkiaRenderer(); var image = new SKBitmap(500, 300); using var canvas = new SKCanvas(image);
         canvas.Clear(SKColors.White); renderer.DrawChart(canvas, new(0, 0, 500, 300), book, chart); return image;
     }
+    [Fact]
+    public void HorizontalBarsStartAtZeroAndFirstCategoryIsAtBottom()
+    {
+        var (book, chart) = Chart(WorksheetChartKind.Bar, [1, 2], [-5, 5]);
+        using var image = Render(book, chart);
+        var blue = SKColor.Parse("#4472C4");
+        Assert.Equal(blue, image.GetPixel(110, 205));
+        Assert.Equal(blue, image.GetPixel(380, 95));
+        Assert.NotEqual(blue, image.GetPixel(380, 205));
+        Assert.NotEqual(blue, image.GetPixel(110, 95));
+    }
+
     [Theory]
     [InlineData(WorksheetChartKind.Column)]
     [InlineData(WorksheetChartKind.Line)]
@@ -128,6 +140,42 @@ public sealed class ChartRenderingTests
         var differences = Enumerable.Range(62, 418).Sum(x => Enumerable.Range(42, 218).Count(y => straight.GetPixel(x, y) != smooth.GetPixel(x, y)));
         Assert.True(differences > 100);
     }
+    [Fact]
+    public void DemoSmoothLineShowsTheWholeDipBelowZero()
+    {
+        var (book, chart) = Chart(WorksheetChartKind.SmoothLine, [7, 8, 9, 10, 11], [216, 10, 0, 326, 434]);
+        var series = ChartData.Read(book, chart);
+        Assert.InRange(ChartSpline.Extent(216, 10, 0, 326).Min, -29.61, -29.60);
+        Assert.InRange(ChartSpline.Extent(-216, -10, 0, -326).Max, 29.60, 29.61);
+        Assert.Equal((-100d, 500d, 6), ChartSpline.Axis(chart, series, 0, 434, 5));
+        using var image = Render(book, chart);
+        // Zero is at y=224. The curve must remain visible throughout months 8 to 9.
+        var lowest = 0;
+        for (var x = 188; x <= 270; x++)
+        {
+            var pixels = Enumerable.Range(210, 40).Where(y => image.GetPixel(x, y) is var c &&
+                c.Blue > c.Red + 80 && c.Blue > c.Green + 40).ToArray();
+            Assert.NotEmpty(pixels);
+            lowest = Math.Max(lowest, pixels.Max());
+        }
+        Assert.InRange(lowest, 233, 236);
+    }
+
+    [Fact]
+    public void SplineBoundsRespectManualLimitsGapsAndDisconnectedSeries()
+    {
+        var (book, chart) = Chart(WorksheetChartKind.SmoothLine, [7, 8, 9, 10], [216, 10, 0, 326]);
+        var data = ChartData.Read(book, chart);
+        Assert.Equal((0d, 350d, 5), ChartSpline.Axis(chart with { Minimum = 0, Maximum = 350 }, data, 0, 350, 5));
+        Assert.Equal(0, ChartSpline.Axis(chart with { Minimum = 0 }, data, 0, 326, 5).Min);
+        Assert.Equal(350, ChartSpline.Axis(chart with { Maximum = 350 }, data, 0, 350, 5).Max);
+        var disconnected = chart with { Series = [chart.Series[0] with { ConnectPoints = false }] };
+        Assert.Equal((0d, 326d, 5), ChartSpline.Axis(disconnected, data, 0, 326, 5));
+        var gap = data[0] with { Values = [216, 10, null, 326] };
+        Assert.Equal(0, ChartSpline.Axis(chart, [gap], 0, 326, 5).Min);
+        Assert.Equal((0d, 0d), ChartSpline.Extent(0, 0, 0, 0));
+    }
+
     [Fact]
     public void WaterfallPaintsNegativeContributionsAndTotalsWithTheirOwnColors()
     {
