@@ -112,6 +112,8 @@ public sealed partial class MainWindow
             {
                 await Layout();
                 var list = manager.GetVisualDescendants().OfType<ListBox>().Single();
+                var hint = manager.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "双击激活工作表");
+                Check(hint.Bounds.Height > 0 && hint.Bounds.Top >= list.Bounds.Bottom, "Activation hint appears below the worksheet list");
                 var search = manager.GetVisualDescendants().OfType<TextBox>().Single();
                 Button Action(string name) => ButtonIn(manager, name);
                 SheetId? Selected() => (list.SelectedItem as WorksheetSnapshot)?.Id;

@@ -23,6 +23,7 @@ public sealed class LocalizationCatalogTests
         }
         Assert.Equal("Settings", document.RootElement.GetProperty("设置").GetString());
         Assert.Equal("Off", document.RootElement.GetProperty("关").GetString());
+        Assert.Equal("Double-click a worksheet to activate it", document.RootElement.GetProperty("双击激活工作表").GetString());
     }
 
     [Theory]

@@ -44,7 +44,7 @@ public sealed partial class MainWindow
             _main = main;
             Title = UiText.Get("工作表管理器"); Width = 580; Height = 490; MinWidth = 420; MinHeight = 360;
             ShowInTaskbar = false; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            var root = new LayoutGrid { Margin = new(16), ColumnDefinitions = new("*,16,108"), RowDefinitions = new("Auto,8,*,12,Auto") };
+            var root = new LayoutGrid { Margin = new(16), ColumnDefinitions = new("*,16,108"), RowDefinitions = new("Auto,8,*,Auto,12,Auto") };
             var searchBar = new DockPanel();
             var find = new Button { Content = UiText.Get("查找下一个"), Margin = new(6, 0, 0, 0) };
             find.Click += (_, _) => Find(next: true);
@@ -67,8 +67,11 @@ public sealed partial class MainWindow
             };
             AutomationProperties.SetName(_list, UiText.Get("所有工作表"));
             LayoutGrid.SetRow(_list, 2); root.Children.Add(_list);
+            var hint = new TextBlock { Text = UiText.Get("双击激活工作表"), FontSize = 12, Opacity = 0.75,
+                Margin = new(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
+            LayoutGrid.SetRow(hint, 3); root.Children.Add(hint);
             var buttons = new ScrollViewer { Content = _actions };
-            LayoutGrid.SetColumn(buttons, 2); LayoutGrid.SetRowSpan(buttons, 3); root.Children.Add(buttons);
+            LayoutGrid.SetColumn(buttons, 2); LayoutGrid.SetRowSpan(buttons, 4); root.Children.Add(buttons);
 
             ActionButton(UiText.Get("上移"), () => Move(-1), () => _list.SelectedIndex > 0);
             ActionButton(UiText.Get("下移"), () => Move(1), () => Selected is not null && _list.SelectedIndex < Book.Sheets.Length - 1);
@@ -98,7 +101,7 @@ public sealed partial class MainWindow
             var close = new Button { Content = UiText.Get("关闭"), IsCancel = true, MinWidth = 78, HorizontalContentAlignment = HorizontalAlignment.Center };
             close.Click += (_, _) => Close();
             DockPanel.SetDock(close, Dock.Right); footer.Children.Add(close); footer.Children.Add(_message);
-            LayoutGrid.SetRow(footer, 4); LayoutGrid.SetColumnSpan(footer, 3); root.Children.Add(footer);
+            LayoutGrid.SetRow(footer, 5); LayoutGrid.SetColumnSpan(footer, 3); root.Children.Add(footer);
             Content = root;
             _list.SelectionChanged += (_, _) => UpdateActions();
             Reload(Book.ActiveSheetId, 0);
