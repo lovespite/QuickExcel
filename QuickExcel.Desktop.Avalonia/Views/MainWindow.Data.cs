@@ -133,6 +133,13 @@ public sealed partial class MainWindow
         if (result.Action == "color") { await ColorFilterAsync(snapshot, sheet, table, filter, column); return; }
         if (result.Action == "top") { await TopFilterAsync(snapshot, sheet, table, filter, column); return; }
         if (result.Action == "dates") { await DateGroupFilterAsync(snapshot, sheet, table, filter, column); return; }
+        if (result.Action is "before" or "after" or "between")
+        {
+            var rule = await DateRangeDialogAsync(result.Action, current?.Calendar);
+            if (rule is null) return;
+            if (!ContextCurrent()) throw new InvalidOperationException(UiText.Get("文档已改变，请重新预览。"));
+            result = new("apply", new(Stored: new(calendar: rule)));
+        }
         var columns = result.Action == "clear-all" ? filter.Columns.Clear() : result.Action == "clear" ? filter.Columns.Remove(column) :
             filter.Columns.SetItem(column, PersistentFiltering.Convert(result.Filter!, snapshot.DateSystem).WithButton(current?.ShowButton ?? true));
         await ExecuteAsync(table is null ? new SetAutoFilterCommand(sheet.Id, new(filter.Range, columns)) : new SetTableFilterCommand(sheet.Id, table.Id, new(filter.Range, columns)), snapshot.Revision);

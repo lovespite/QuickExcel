@@ -35,6 +35,12 @@ public static class ConditionalDates
     public static bool Matches(double serial, ExcelDateSystem system, ConditionalDatePeriod period, DateTime today)
     {
         if (!double.IsFinite(serial) || serial < 0) return false;
+        var (start, end) = Bounds(period, today);
+        return serial >= ExcelSerialDate.FromDateTime(start, system).Serial && serial < ExcelSerialDate.FromDateTime(end, system).Serial;
+    }
+
+    internal static (DateTime Start, DateTime End) Bounds(ConditionalDatePeriod period, DateTime today)
+    {
         today = DateTime.SpecifyKind(today.Date, DateTimeKind.Unspecified);
         var start = today; var end = today.AddDays(1);
         switch (period)
@@ -49,6 +55,6 @@ public static class ConditionalDates
             case ConditionalDatePeriod.Today: break;
             default: throw new ArgumentOutOfRangeException(nameof(period));
         }
-        return serial >= ExcelSerialDate.FromDateTime(start, system).Serial && serial < ExcelSerialDate.FromDateTime(end, system).Serial;
+        return (start, end);
     }
 }

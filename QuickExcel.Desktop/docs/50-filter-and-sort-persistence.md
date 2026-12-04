@@ -60,6 +60,14 @@ Ranking filters persist through native top10 elements. SUBTOTAL dependencies inc
 
 Standard dateGroupItem filters and the exact Excel richdata2 date-filter wrapper are read. Output uses standard dateGroupItem elements. Non-Gregorian calendars, finer time groups and unknown extension content remain preserved. Script criteria access reports the unsupported date-group object explicitly.
 
+13.8.0 起，列筛选菜单将日期按年、月、日排列。单击展开按钮查看下一级，勾选父级可同时选择折叠的子项。方框中的横线表示部分选中。搜索支持原显示值、完整日期和本地化月份名称，搜索期间的勾选仅作用于匹配项。
+
+日期格式数字按工作簿日期系统分组，同一天的不同时间合并显示。完整的年在前文本日期支持横线、斜线、点和中文年月日，可带时间。ISO 时间戳取原文中的日历日期。推断的文本日期仍按原显示值保存筛选条件，单元格类型不变。普通数字、纯时间、顺序不明或无效的文本日期及空白单独列出。手动输入年月日分组的规则保持不变。
+
+13.9.0 起，“日期筛选”子菜单提供早于、晚于、介于、相对日期和原有的手动年月日分组。早于和晚于排除指定当天，介于包含首尾两天。相对日期沿用条件格式的本机日历，每周从周日开始，最近七天包含今天。日期条件取代本列已有条件，其他列保持不变。下方树状勾选显示匹配情况，未更改勾选时保留原日期条件。
+
+QuickExcel 在 XLSX 和 XLSQ 中保存日期条件。标准 customFilters 写入保存当日的序号边界，工作表扩展保留日期语义和计算日期。读取时核对表、区域、列和序号边界，按保存日期验证隐藏行，再按当前日期计算相对条件。Excel 等忽略扩展的程序重新应用时使用固定数值边界，日期文本和普通数字的匹配结果可能不同。
+
 后续评估：图标筛选依赖条件格式图标集及显示图标身份，目前没有完整渲染/比较模型，保持原包保护；从左到右排序需要按列搬移所有附件、名称与结构引用的专用变换，不能复用按行复制语义；地区排序需要固定 Excel 排序语言、版本和拼音/笔画对照样本，现有固定比较规则不宣称地区一致。这三项属于 82 号文档要求的评估，未开放不可靠的编辑能力。
 
 Icon filtering needs modeled icon-set display identities. Horizontal sorting needs column-specific attachment/reference transforms. Locale sorting needs pinned collation and independent Excel evidence; these evaluated extensions remain outside the editable subset.

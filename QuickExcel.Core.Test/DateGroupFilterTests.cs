@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 using QuickExcel.Core;
 using QuickExcel.Domain;
+using QuickExcel.Presentation;
 using QuickExcel.Storage;
 using static QuickExcel.Core.Test.M3CalculationTests;
 
@@ -10,6 +11,176 @@ namespace QuickExcel.Core.Test;
 
 public sealed class DateGroupFilterTests
 {
+    [Theory]
+    [InlineData(ExcelDateSystem.Windows1900)]
+    [InlineData(ExcelDateSystem.Mac1904)]
+    public void CalendarBoundsCompareWholeDaysAndExcludeNonDates(ExcelDateSystem system)
+    {
+        var date = new DateOnly(2026, 11, 5);
+        var serial = ExcelSerialDate.FromDateTime(date.ToDateTime(TimeOnly.MinValue), system).Serial;
+        var style = new StyleDefinition { NumberFormatCode = "yyyy-mm-dd hh:mm" };
+        var before = WorksheetFilterEngine.Compile(new(calendar: new(To: date)));
+        var after = WorksheetFilterEngine.Compile(new(calendar: new(From: date)));
+        var between = WorksheetFilterEngine.Compile(new(calendar: new(date, date)));
+        Assert.True(before(CellValue.FromNumber(serial - 0.01), style, system));
+        Assert.False(before(CellValue.FromNumber(serial), style, system));
+        Assert.False(after(CellValue.FromNumber(serial + 0.99), style, system));
+        Assert.True(after(CellValue.FromNumber(serial + 1), style, system));
+        Assert.True(between(CellValue.FromNumber(serial + 0.99), style, system));
+        Assert.True(between(CellValue.FromText("2026/11/5 23:59"), new(), system));
+        Assert.False(between(CellValue.FromNumber(serial), new(), system));
+        Assert.False(before(CellValue.Blank, style, system));
+        Assert.False(before(CellValue.FromText("11/04/2026"), style, system));
+        Assert.Throws<ArgumentException>(() => new AutoFilterColumn(calendar: new(date.AddDays(1), date)));
+        Assert.Throws<ArgumentException>(() => new AutoFilterColumn(values: ["x"], calendar: new(To: date)));
+    }
+
+    [Theory]
+    [InlineData(ConditionalDatePeriod.Today, "2027-01-01", "2027-01-01")]
+    [InlineData(ConditionalDatePeriod.ThisWeek, "2026-12-27", "2027-01-02")]
+    [InlineData(ConditionalDatePeriod.ThisMonth, "2027-01-01", "2027-01-31")]
+    [InlineData(ConditionalDatePeriod.Last7Days, "2026-12-26", "2027-01-01")]
+    public void RelativePeriodsUseLocalCalendarBoundaries(ConditionalDatePeriod period, string start, string end)
+    {
+        var match = WorksheetFilterEngine.Compile(new(calendar: new(Period: period)), today: new DateTime(2027, 1, 1));
+        bool Matches(string text) => match(CellValue.FromText(text), new(), ExcelDateSystem.Windows1900);
+        Assert.True(Matches(start)); Assert.True(Matches(end + " 23:59"));
+        Assert.False(Matches(DateOnly.Parse(start).AddDays(-1).ToString("yyyy-MM-dd")));
+        Assert.False(Matches(DateOnly.Parse(end).AddDays(1).ToString("yyyy-MM-dd")));
+    }
+
+    [Theory]
+    [InlineData(ExcelDateSystem.Windows1900, false, "xlsx")]
+    [InlineData(ExcelDateSystem.Mac1904, true, "xlsx")]
+    [InlineData(ExcelDateSystem.Windows1900, true, "xlsq")]
+    public void CalendarFiltersPersistAndValidateSavedRowsAgainstTheSavedDay(ExcelDateSystem system, bool table, string ext)
+    {
+        var book = Fixture(system, "day", table);
+        var sheet = book.Sheets[0];
+        var date = new DateOnly(2026, 11, 5);
+        var rule = new AutoFilterColumn(calendar: new(date, date));
+        var filter = new WorksheetAutoFilter(sheet.Data.AllFilters.Single().Range, [new(0, rule)]);
+        sheet = sheet.WithData(table ? sheet.Data with { Tables = [sheet.Data.Tables[0].WithFilter(filter)] } : sheet.Data with { Filter = filter });
+        var storage = new TypedWorkbookStorage();
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + "." + ext);
+        try
+        {
+            storage.Save(path, book.WithSheets([sheet]));
+            var reopened = storage.Open(path);
+            Assert.True(rule.ContentEquals(reopened.Sheets[0].Data.AllFilters.Single().Columns[0]));
+            Assert.True(WorksheetFilterEngine.Evaluate(reopened, reopened.ActiveSheetId).SetEquals([2,3,4,5,7,8,9]));
+            if (ext != "xlsx") return;
+            // Simulate "Today" saved on November 5 with identical serial bounds and hidden rows.
+            using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+            {
+                var entry = zip.GetEntry("xl/worksheets/sheet1.xml")!;
+                XDocument xml; using (var input = entry.Open()) xml = XDocument.Load(input);
+                var rules = xml.Descendants(XName.Get("rules", "urn:quickexcel:calendar-filters:v1")).Single();
+                rules.SetAttributeValue("day", "2026-11-05");
+                var item = rules.Elements().Single();
+                item.SetAttributeValue("from", null); item.SetAttributeValue("to", null); item.SetAttributeValue("period", "today");
+                entry.Delete(); using var output = zip.CreateEntry("xl/worksheets/sheet1.xml").Open(); xml.Save(output);
+            }
+            reopened = storage.Open(path);
+            var restored = reopened.Sheets[0];
+            Assert.Equal(ConditionalDatePeriod.Today, restored.Data.AllFilters.Single().Columns[0].Calendar!.Period);
+            Assert.DoesNotContain(restored.Rows.Values, r => r.Hidden);
+            Assert.DoesNotContain(reopened.FileState!.CompatibilityDiagnostics, d => d.Feature.Contains("autoFilter"));
+            var later = WorksheetFilterEngine.Evaluate(restored, reopened.Styles, system, reopened.Revision, today: new DateTime(2026, 11, 30));
+            Assert.Contains(1, later); Assert.DoesNotContain(2, later);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Theory]
+    [InlineData("2026-02-03")]
+    [InlineData(" 2026/2/3 9:05:30 ")]
+    [InlineData("2026.2.3")]
+    [InlineData("2026年2月3日")]
+    [InlineData("2026-02-03T10:20:30.123")]
+    [InlineData("2026-02-03T00:20:30+08:00")]
+    [InlineData("2026-02-03T23:59:59Z")]
+    public void ChecklistInfersCompleteYearFirstText(string text) =>
+        Assert.Equal(new AutoFilterDateGroup(2026, 2, 3), PersistentFiltering.InferDate(text));
+
+    [Theory]
+    [InlineData("2026-02-29")]
+    [InlineData("2026/2/3 24:10")]
+    [InlineData("02/03/2026")]
+    [InlineData("20260203")]
+    [InlineData("46331")]
+    [InlineData("2026-02")]
+    [InlineData("12:30:00")]
+    public void ChecklistDoesNotGuessAmbiguousOrInvalidDates(string text) =>
+        Assert.Null(PersistentFiltering.InferDate(text));
+
+    [Theory]
+    [InlineData(ExcelDateSystem.Windows1900, false)]
+    [InlineData(ExcelDateSystem.Mac1904, true)]
+    public void ChecklistRestoresPartialDaysAndSearchOnlyChangesMatchingDates(ExcelDateSystem system, bool table)
+    {
+        var book = Fixture(system, "month", table);
+        var sheet = book.Sheets[0];
+        var original = sheet.Data.AllFilters.Single().Columns[0];
+        var candidates = PersistentFiltering.Candidates(book, sheet, 0, table ? 1 : null);
+        var list = new FilterChecklist(candidates, original);
+        list.Search("2026-11-05");
+        var day = list.Rows.Last();
+        Assert.Null(day.Selected); // Imported calendar groups exclude text with the identical label.
+        Assert.Equal(2, day.Count);
+        Assert.Same(original, list.Apply().Stored);
+        list.Root.Selected = true;
+        list.Search("2026-11-30");
+        list.Root.Selected = false;
+        list.Search("");
+        Assert.Null(list.Root.Selected);
+        var result = list.Apply().Stored!;
+        Assert.Equal(new AutoFilterDateGroup(2026, 11, 5), Assert.Single(result.DateGroups));
+        Assert.Equal("2026-11-05", Assert.Single(result.Values!.Value));
+        Assert.False(result.IncludeBlank);
+    }
+
+    [Fact]
+    public void CollapsedMonthIncludesAllTimesButSearchingForOneTimeKeepsExactLabels()
+    {
+        var date = new AutoFilterDateGroup(2026, 2, 3);
+        FilterCandidate Candidate(string label) => new(CellValue.FromText(label), label, 1, false, date, true);
+        var list = new FilterChecklist([Candidate("2026-02-03 09:00"), Candidate("2026-02-03 18:00")], null);
+        list.Search("");
+        var month = list.Rows[1];
+        month.Selected = true;
+        Assert.Equal(new AutoFilterDateGroup(2026, 2), Assert.Single(list.Apply().Stored!.DateGroups));
+        month.Toggle();
+        Assert.Equal(2, list.Rows.Last().Count);
+        list.Search("09:00");
+        list.Root.Selected = false;
+        list.Search("");
+        Assert.True(list.Rows[1].Expanded);
+        Assert.Null(list.Rows.Last().Selected);
+        var rule = list.Apply().Stored!;
+        Assert.Empty(rule.DateGroups);
+        Assert.Equal("2026-02-03 18:00", Assert.Single(rule.Values!.Value));
+    }
+
+    [Fact]
+    public void CalendarTreeSeparatesDaysEvenWithTheSameDisplayLabel()
+    {
+        var source = Fixture(ExcelDateSystem.Windows1900, "year");
+        var sheet = source.Sheets[0];
+        var book = new WorkbookSnapshot(Guid.NewGuid(), 0, source.DateSystem, [sheet],
+            styles: [new(), new() { NumberFormatCode = "mmm" }]);
+        var list = new FilterChecklist(PersistentFiltering.Candidates(book, sheet, 0), null);
+        list.Search("");
+        list.Root.Selected = false;
+        list.Search("2026-11-30");
+        list.Root.Selected = true;
+        var rule = list.Apply().Stored!;
+        Assert.Equal(new AutoFilterDateGroup(2026, 11, 30), Assert.Single(rule.DateGroups));
+        Assert.Empty(rule.Values!.Value);
+        Assert.Null(WorksheetFilterEngine.CalendarDay(CellValue.FromNumber(60), new() { NumberFormatCode = "hh:mm" }, book.DateSystem));
+        Assert.Equal((1900, 2, 29), WorksheetFilterEngine.CalendarDay(CellValue.FromNumber(60.5), book.Styles[1], book.DateSystem));
+    }
+
     private static WorkbookSnapshot Fixture(ExcelDateSystem system, string kind, bool table = false)
     {
         var dates = new[] { new DateTime(2026, 11, 5, 12, 30, 0), new(2026, 11, 30), new(2026, 12, 1), new(2025, 11, 5), new(2026, 11, 5, 12, 30, 0) };

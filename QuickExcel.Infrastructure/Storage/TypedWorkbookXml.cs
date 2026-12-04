@@ -586,7 +586,9 @@ internal static class TypedWorkbookXml
             rels.Add(Relationship($"sheet{i + 1}", "worksheet", $"worksheets/sheet{i + 1}.xml"));
             Override(path, SheetType);
             var root = new XElement(Main + "worksheet", new XAttribute(XNamespace.Xmlns + "r", Rel));
-            var filteredRows = QuickExcel.Core.WorksheetFilterEngine.Evaluate(snapshot, sheet.Id, allowSourceCaches: valuesOnly, cancellationToken: cancellationToken);
+            var today = DateTime.Today;
+            var filteredRows = QuickExcel.Core.WorksheetFilterEngine.Evaluate(sheet, snapshot.Styles, snapshot.DateSystem, snapshot.Revision, valuesOnly, cancellationToken, today);
+            var exportSheet = XlsxFiltering.ExportCalendar(sheet, snapshot.DateSystem, today, out var calendarExtension);
             if (sheet.TabColor is not null || sheet.Printing.Properties is not null || sheet.Data.AllFilters.Any() || sheet.Data.Outline is not null)
                 root.Add(new XElement(Main + "sheetPr", sheet.Data.AllFilters.Any() ? new XAttribute("filterMode", sheet.Data.AllFilters.Any(f => f.Columns.Count > 0) ? 1 : 0) : null, sheet.TabColor is not null ? new XElement(Main + "tabColor", new XAttribute("rgb", sheet.TabColor)) : null,
                     XlsxOutline.Write(sheet.Data.Outline), XlsxPrinting.WriteProperties(sheet.Printing)));
@@ -635,7 +637,7 @@ internal static class TypedWorkbookXml
             var sortState = XlsxFiltering.WriteSort(sheet.Data.Sort, stylePackage.Styles.Root!);
             var nestedSort = sheet.Data.Filter is { } autoFilter && sheet.Data.Sort is { } sort && sort.Range.Top > autoFilter.Range.Top &&
                 autoFilter.Range.Contains(sort.Range.Top, sort.Range.Left) && autoFilter.Range.Contains(sort.Range.Bottom, sort.Range.Right);
-            root.Add(XlsxFiltering.WriteFilter(sheet.Data.Filter, nestedSort ? sortState : null, stylePackage.Styles.Root!));
+            root.Add(XlsxFiltering.WriteFilter(exportSheet.Data.Filter, nestedSort ? sortState : null, stylePackage.Styles.Root!));
             if (!nestedSort) root.Add(sortState);
             if (sheet.MergedCells.Length > 0)
             {
@@ -652,8 +654,10 @@ internal static class TypedWorkbookXml
             XlsxCharts.Write(chartSource, sheet, i + 1, parts, root, types);
             XlsxPrinting.WritePrinter(sheet.Printing, i + 1, parts, types);
             XlsxAnnotations.Write(sheet.Annotations, i + 1, parts, root, types);
-            XlsxTables.Write(sheet, i + 1, parts, root, types, stylePackage.Styles.Root!, valuesOnly);
-            root.Add(XlsxFiltering.WriteHidden(sheet, filteredRows));
+            XlsxTables.Write(exportSheet, i + 1, parts, root, types, stylePackage.Styles.Root!, valuesOnly);
+            var filterExtensions = XlsxFiltering.WriteHidden(sheet, filteredRows);
+            filterExtensions?.Add(calendarExtension);
+            root.Add(filterExtensions);
             XlsxConditionalFormatting.WriteExtensions(sheet, root);
             officeMetadata.WriteSheet(sheet, root, stylePackage.Theme is not null);
             parts[path] = XmlBytes(new XDocument(root));

@@ -27,7 +27,7 @@ public sealed partial class MainWindow
         };
         return dialog;
     }
-    private static readonly string[] DatePeriodLabels = [UiText.Get("今天"), UiText.Get("昨天"), UiText.Get("最近七天"), UiText.Get("本周"), UiText.Get("上周"),
+    internal static readonly string[] DatePeriodLabels = [UiText.Get("今天"), UiText.Get("昨天"), UiText.Get("最近七天"), UiText.Get("本周"), UiText.Get("上周"),
         UiText.Get("上月"), UiText.Get("明天"), UiText.Get("下周"), UiText.Get("下月"), UiText.Get("本月")];
     private void InstallCalendarRefresh()
     {
@@ -36,7 +36,12 @@ public sealed partial class MainWindow
         timer.Tick += (_, _) =>
         {
             var current = DateTime.Today; if (current == day) return; day = current;
-            if (_book.IsVisible) _grid.InvalidatePresentation();
+            if (_book.IsVisible)
+            {
+                if (Document.Snapshot.Sheets[SheetIndex].Data.AllFilters.Any(f => f.Columns.Values.Any(c => c.Calendar?.Period is not null)))
+                    _grid.Refresh(Document.Snapshot);
+                _grid.InvalidatePresentation();
+            }
         };
         timer.Start(); Closed += (_, _) => timer.Stop();
     }

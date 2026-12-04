@@ -80,7 +80,8 @@ public sealed record ColumnFilter(ImmutableHashSet<CellValue>? Values = null, Fi
             : First.Matches(value, style, system) && Second.Matches(value, style, system));
 }
 
-public sealed record FilterCandidate(CellValue Key, string Label, int Count, bool Selected);
+public sealed record FilterCandidate(CellValue Key, string Label, int Count, bool Selected,
+    AutoFilterDateGroup? Date = null, bool CalendarNumber = false);
 
 public static class DataFilterEngine
 {

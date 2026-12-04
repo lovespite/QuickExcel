@@ -5,6 +5,20 @@ namespace QuickExcel.Desktop.Avalonia;
 
 public sealed partial class MainWindow
 {
+    private async Task<CalendarFilter?> DateRangeDialogAsync(string action, CalendarFilter? current)
+    {
+        var between = action == "between";
+        var title = action == "before" ? UiText.Get("早于…") : action == "after" ? UiText.Get("晚于…") : UiText.Get("介于…");
+        var dialog = new FieldsDialog(UiText.Get("日期筛选") + " · " + title.TrimEnd('…'))
+            .Note(between ? UiText.Get("包含开始日期和结束日期当天。") : UiText.Get("不包含指定日期当天。"));
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        if (action != "before") dialog.Date("from", between ? UiText.Get("开始日期") : UiText.Get("指定日期"), current?.From ?? today);
+        if (action != "after") dialog.Date("to", between ? UiText.Get("结束日期") : UiText.Get("指定日期"), current?.To ?? today);
+        CalendarFilter Read() => new(action == "before" ? null : dialog.ReadDate("from"), action == "after" ? null : dialog.ReadDate("to"));
+        dialog.Validate = () => Read().Validate();
+        return await dialog.ShowAsync(this) ? Read() : null;
+    }
+
     private async Task DateGroupFilterAsync(WorkbookSnapshot snapshot, WorksheetSnapshot sheet, WorksheetTable? table, WorksheetAutoFilter filter, int column)
     {
         var session = Document.Session.SessionId; var old = filter.Columns.GetValueOrDefault(column);

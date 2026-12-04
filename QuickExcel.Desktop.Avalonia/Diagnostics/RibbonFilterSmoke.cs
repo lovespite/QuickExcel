@@ -222,6 +222,37 @@ public sealed partial class MainWindow
                 Named<TextBox>(panel, "FilterSearch").Text = ""; await Layout(); Click(panel, "FilterCancel");
             };
             await FilterAsync(1);
+            _workspace.New(); ShowBook();
+            _workspace.Editor.SetCells(0, GridClipboard.Prepare("日期\n46331\n46356\n46357\n2026/11/5\n待定", new(0, 0, 0, 0), false)); Synchronize();
+            var datesId = Document.Snapshot.ActiveSheetId;
+            await ExecuteAsync(new SetCellStyleCommand([new(datesId, 1, 0), new(datesId, 2, 0), new(datesId, 3, 0)], new(NumberFormatId: 0, NumberFormatCode: "yyyy-mm-dd")));
+            await ExecuteAsync(new SetAutoFilterCommand(datesId, new(new(0, 0, 5, 0))));
+            _grid.Select(new(0, 0));
+            _filterDriver = async panel =>
+            {
+                await Layout();
+                var list = Named<ListBox>(panel, "FilterCandidates");
+                CheckBox Box(string date) => list.GetVisualDescendants().OfType<CheckBox>().Single(b => global::Avalonia.Automation.AutomationProperties.GetName(b) == date);
+                Named<CheckBox>(panel, "FilterSelectAll").IsChecked = false;
+                Box("2026-11").IsChecked = true;
+                list.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "FilterExpand" &&
+                    global::Avalonia.Automation.AutomationProperties.GetName(b)!.EndsWith("2026-11")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Layout();
+                Box("2026-11-30").IsChecked = false;
+                Check(Box("2026").IsChecked is null && Box("2026-11").IsChecked is null && Box("2026-11-05").IsChecked == true,
+                    "Calendar checkboxes propagate partial selection through both parents");
+                await Capture(panel, "calendar-filter");
+                var dateButton = Named<Button>(panel, "FilterDateMenu");
+                var submenu = (MenuFlyout)dateButton.Flyout!;
+                submenu.ShowAt(dateButton); await Layout();
+                var presenter = submenu.Items.OfType<MenuItem>().First().GetVisualAncestors().OfType<ItemsControl>().First();
+                await Capture(presenter, "calendar-submenu");
+                submenu.Hide(); await Layout();
+                Check(_filterPopup!.IsOpen && Box("2026-11-05").IsChecked == true, "Dismissing the date submenu preserves pending tree edits");
+                Click(panel, "FilterApply");
+            };
+            await FilterAsync(0);
+            Check(WorksheetFilterEngine.Evaluate(Document.Snapshot, datesId).SetEquals([2, 3, 5]), "Date tree selects numeric and text dates together");
             // A selected header row must include the connected data below it, as in a newly created filter.
             _workspace.New(); ShowBook();
             _workspace.Editor.SetCells(0, GridClipboard.Prepare("X\ta\tv\tc\n甲\tX\tX\tvv\n乙\tX\tX\tf\n丙\tX\tX\tg\n丁\tX\tX\tg\n戊\tX\tX\tg", new(0, 0, 0, 0), false)); Synchronize();

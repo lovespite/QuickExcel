@@ -43,6 +43,7 @@ public sealed class SheetViewState
     }
 
     private WorkbookSnapshot? _evaluatedSnapshot;
+    private DateTime? _filterDay;
     private ImmutableHashSet<int> _hidden = [];
     public DataRegion? Region { get; private set; }
     public ImmutableDictionary<int, ColumnFilter> Filters { get; private set; } = ImmutableDictionary<int, ColumnFilter>.Empty;
@@ -82,7 +83,8 @@ public sealed class SheetViewState
     public void ClearConditions() { Filters = Filters.Clear(); _hidden = []; _evaluatedSnapshot = null; FilterError = null; }
     public void RefreshFilter(WorkbookSnapshot snapshot)
     {
-        if (!_persistedFilter && Region is null || ReferenceEquals(_evaluatedSnapshot, snapshot)) return;
+        if (!_persistedFilter && Region is null || ReferenceEquals(_evaluatedSnapshot, snapshot) && (_filterDay is null || _filterDay == DateTime.Today)) return;
+        _filterDay = _persistedFilter && _persistedData!.AllFilters.Any(f => f.Columns.Values.Any(c => c.Calendar?.Period is not null)) ? DateTime.Today : null;
         try
         {
             var allowSourceCaches = WorksheetFilterEngine.CanUseSourceCaches(snapshot);

@@ -67,27 +67,42 @@ public static class PersistentFiltering
         var selected = filter.Columns.GetValueOrDefault(column);
         var selectedHidden = selected?.Top is null ? null : WorksheetFilterEngine.Evaluate(sheet, snapshot.Styles, snapshot.DateSystem, snapshot.Revision);
         var match = selected is null || selected.Top is not null ? null : WorksheetFilterEngine.Compile(selected);
-        var values = new Dictionary<CellValue, (string Label, int Count, bool Selected)>(); long characters = 0;
-        void Add(CellValue key, string label, bool on, int count)
+        var values = new Dictionary<(CellValue Key, AutoFilterDateGroup? Date, bool CalendarNumber), FilterCandidate>();
+        var missingLabels = selected?.Values?.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        long characters = 0;
+        void Add(CellValue key, string label, bool on, int count, AutoFilterDateGroup? date = null, bool calendarNumber = false)
         {
-            if (values.TryGetValue(key, out var old)) { values[key] = (old.Label, old.Count + count, old.Selected || on); return; }
+            var identity = (key, date, calendarNumber);
+            if (values.TryGetValue(identity, out var old)) { values[identity] = old with { Count = old.Count + count, Selected = old.Selected || on }; return; }
             characters += label.Length;
             if (characters > DataFilterEngine.MaxCandidateCharacters) throw new InvalidOperationException(UiText.Get("筛选候选文本过大，请缩小区域。"));
-            values.Add(key, (label, count, on));
+            values.Add(identity, new(key, label, count, on, date, calendarNumber));
         }
         for (var row = filter.Range.Top + 1; row <= filter.Range.Bottom; row++)
         {
             var cell = sheet.GetCell(row, column);
             if (cell?.Content.Kind == CellContentKind.Formula && (cell.Calculation?.Value is null || cell.Calculation.InputRevision != snapshot.Revision || cell.Calculation.State is not (CalculationState.Fresh or CalculationState.Error)))
                 throw new InvalidOperationException(UiText.Get("候选列含待重算公式，请先重算。"));
-            if (hidden.Contains(row)) continue;
+            var excluded = hidden.Contains(row);
+            if (excluded && selected?.Values is null) continue;
             var value = cell?.Value ?? CellValue.Blank; var style = TablePresentation.NumberStyle(sheet, snapshot.Styles, row, column);
+            var calendar = WorksheetFilterEngine.CalendarDay(value, style, snapshot.DateSystem);
+            // Retain selected calendar days hidden by another column, just like stored labels.
+            if (excluded && (calendar is null || match?.Invoke(value, style, snapshot.DateSystem) != true)) continue;
             var blank = value.Kind == CellValueKind.Blank || value.Kind == CellValueKind.Text && value.TextValue.Length == 0;
             var label = blank ? UiText.Get("(空白)") : WorksheetFilterEngine.ValueLabel(value, style, snapshot.DateSystem);
-            Add(blank ? CellValue.Blank : CellValue.FromText(label), label, selectedHidden is null ? match?.Invoke(value, style, snapshot.DateSystem) ?? true : !selectedHidden.Contains(row), 1);
+            var date = calendar is { } d ? new AutoFilterDateGroup(d.Year, d.Month, d.Day) :
+                value.Kind == CellValueKind.Text ? InferDate(value.TextValue) : null;
+            if (!blank) missingLabels?.Remove(label);
+            Add(blank ? CellValue.Blank : CellValue.FromText(label), label, selectedHidden is null ? match?.Invoke(value, style, snapshot.DateSystem) ?? true : !selectedHidden.Contains(row),
+                excluded ? 0 : 1, date, calendar is not null);
         }
-        if (selected?.Values is { } oldValues) foreach (var label in oldValues) Add(CellValue.FromText(label), label, true, 0);
+        if (missingLabels is not null) foreach (var label in missingLabels) Add(CellValue.FromText(label), label, true, 0, InferDate(label));
         if (selected?.IncludeBlank == true) Add(CellValue.Blank, UiText.Get("(空白)"), true, 0);
-        return values.Select(p => new FilterCandidate(p.Key, p.Value.Label, p.Value.Count, p.Value.Selected)).OrderBy(c => c.Key.Kind == CellValueKind.Blank).ThenBy(c => c.Label, StringComparer.OrdinalIgnoreCase).ToArray();
+        return values.Values.OrderBy(c => c.Date is null).ThenBy(c => c.Date?.Year).ThenBy(c => c.Date?.Month).ThenBy(c => c.Date?.Day)
+            .ThenBy(c => c.Key.Kind == CellValueKind.Blank).ThenBy(c => c.Label, StringComparer.OrdinalIgnoreCase).ToArray();
     }
+
+    public static AutoFilterDateGroup? InferDate(string label) => CalendarFilter.ParseText(label) is { } date
+        ? new(date.Year, date.Month, date.Day) : null;
 }

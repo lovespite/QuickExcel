@@ -8,7 +8,7 @@ using static QuickExcel.Storage.XlsxPackage;
 
 namespace QuickExcel.Storage;
 
-internal static class XlsxFiltering
+internal static partial class XlsxFiltering
 {
     private const string Extension = "urn:quickexcel:filter-rows:v1";
     private static readonly XNamespace Quick = Extension;
@@ -177,7 +177,7 @@ internal static class XlsxFiltering
     public static XElement Shape(XElement root)
     {
         var result = new XElement(root);
-        result.Elements(Main + "extLst").Elements(Main + "ext").Where(e => (string?)e.Attribute("uri") == Extension).Remove();
+        result.Elements(Main + "extLst").Elements(Main + "ext").Where(e => (string?)e.Attribute("uri") is Extension or CalendarExtension).Remove();
         result.Elements(Main + "extLst").Where(e => !e.HasElements && !e.HasAttributes).Remove(); return result;
     }
 
@@ -206,6 +206,7 @@ internal static class XlsxFiltering
                 metadata.Attributes().Any(a => !a.IsNamespaceDeclaration && (a.Name.NamespaceName.Length != 0 || a.Name.LocalName is not ("filtered" or "manual" or "generated"))))
                 throw new InvalidDataException("筛选行扩展字段无效。");
         }
+        sheet = RestoreCalendar(package, path, xml, sheet, system, out var savedDay);
         if (!sheet.Data.AllFilters.Any()) return sheet;
         WorksheetSnapshot WithoutFilters() => sheet.WithData(sheet.Data with { Filter = null, Tables = sheet.Data.Tables.Select(t => t.WithFilter(null)).ToImmutableArray() });
         if (WorksheetOutline.HasGroups(sheet) && sheet.Data.AllFilters.Any(f => f.Columns.Count > 0))
@@ -215,7 +216,7 @@ internal static class XlsxFiltering
             return WithoutFilters();
         }
         ImmutableHashSet<int> filtered;
-        try { filtered = WorksheetFilterEngine.Evaluate(sheet, styles, system, 0, allowSourceCaches: true); }
+        try { filtered = WorksheetFilterEngine.Evaluate(sheet, styles, system, 0, allowSourceCaches: true, today: savedDay); }
         catch (InvalidOperationException ex)
         {
             package.Loss(ex.Message + " 筛选隐藏来源无法确认，保留源行可见性。", "worksheet/autoFilter", path, range: string.Join(' ', sheet.Data.AllFilters.Select(f => f.Range.ToString())));

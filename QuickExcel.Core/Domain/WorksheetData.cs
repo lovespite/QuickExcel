@@ -33,13 +33,17 @@ public sealed class AutoFilterColumn
 {
     public AutoFilterColumn(IEnumerable<string>? values = null, bool includeBlank = false,
         AutoFilterCondition? first = null, AutoFilterCondition? second = null, bool useAnd = false, bool showButton = true, AutoFilterColor? color = null, AutoFilterTop? top = null,
-        IEnumerable<AutoFilterDateGroup>? dateGroups = null)
+        IEnumerable<AutoFilterDateGroup>? dateGroups = null, CalendarFilter? calendar = null)
     {
         DateGroups = dateGroups?.Take(10_001).ToImmutableArray() ?? [];
         if (DateGroups.Length > 10_000 || !DateGroups.IsEmpty && (first is not null || second is not null || color is not null || top is not null))
             throw new ArgumentException(MessageText.Get("日期分组最多 10,000 项，不能与自定义、颜色或前后项条件混用。"));
         foreach (var group in DateGroups) group.Validate();
         if (!DateGroups.IsEmpty) values ??= [];
+        calendar?.Validate();
+        if (calendar is not null && (values is not null || includeBlank || first is not null || second is not null || top is not null || color is not null || useAnd))
+            throw new ArgumentException(MessageText.Get("筛选值列表或条件无效。"));
+        Calendar = calendar;
         if (top is not null && (color is not null || values is not null || includeBlank || first is not null || second is not null || top.Count < 1 || top.Count > (top.Percent ? 100 : 500)))
             throw new ArgumentException(MessageText.Get("前后项筛选需要独立的 1–500 项或 1–100 百分比。"));
         Top = top;
@@ -89,10 +93,11 @@ public sealed class AutoFilterColumn
     public AutoFilterColor? Color { get; }
     public AutoFilterTop? Top { get; }
     public ImmutableArray<AutoFilterDateGroup> DateGroups { get; }
-    public bool HasCriteria => Values is not null || First is not null || Color is not null || Top is not null;
-    public AutoFilterColumn WithButton(bool showButton) => new(Values, IncludeBlank, First, Second, UseAnd, showButton, Color, Top, DateGroups);
+    public CalendarFilter? Calendar { get; }
+    public bool HasCriteria => Values is not null || First is not null || Color is not null || Top is not null || Calendar is not null;
+    public AutoFilterColumn WithButton(bool showButton) => new(Values, IncludeBlank, First, Second, UseAnd, showButton, Color, Top, DateGroups, Calendar);
     public bool ContentEquals(AutoFilterColumn other) => IncludeBlank == other.IncludeBlank && First == other.First && Second == other.Second &&
-        Color == other.Color && Top == other.Top && DateGroups.SequenceEqual(other.DateGroups) && UseAnd == other.UseAnd && ShowButton == other.ShowButton && (Values is null ? other.Values is null : other.Values is { } list && Values.Value.SequenceEqual(list));
+        Color == other.Color && Top == other.Top && Calendar == other.Calendar && DateGroups.SequenceEqual(other.DateGroups) && UseAnd == other.UseAnd && ShowButton == other.ShowButton && (Values is null ? other.Values is null : other.Values is { } list && Values.Value.SequenceEqual(list));
 }
 
 public sealed class WorksheetAutoFilter

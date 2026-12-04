@@ -123,10 +123,11 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
         RestoreScrollViewport();
         InvalidateContent(); UpdateScrollbars(); PositionEditor();
     }
+    private DateTime? _calendarFilterDay;
     public void Refresh(WorkbookSnapshot snapshot)
     {
         if (IsDrawingObjectDragging && snapshot.Revision != _objectRevision) CancelObjectGesture();
-        if (_snapshot is { } previous && previous.Revision == snapshot.Revision &&
+        if ((_calendarFilterDay is null || _calendarFilterDay == DateTime.Today) && _snapshot is { } previous && previous.Revision == snapshot.Revision &&
             ReferenceEquals(previous.Sheets[_sheetIndex].Cells, snapshot.Sheets[_sheetIndex].Cells) &&
             previous.Sheets[_sheetIndex].View.Zoom == snapshot.Sheets[_sheetIndex].View.Zoom)
         { _snapshot = snapshot; if (!_editing) PrepareEditor(false); return; }
@@ -143,6 +144,7 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
     }
     private void Configure(int rows, int columns)
     {
+        _calendarFilterDay = Sheet.Data.AllFilters.Any(f => f.Columns.Values.Any(c => c.Calendar?.Period is not null)) ? DateTime.Today : null;
         _rowOutline = Sheet.Data.Outline?.ShowSymbols == false ? [] : WorksheetOutline.Groups(Sheet, SheetAxis.Row);
         _outlineDepth = _rowOutline.Count == 0 ? 0 : _rowOutline.Max(g => g.Level);
         var view = new SheetViewState(); view.Synchronize(_snapshot!, Sheet.Id, _current); view.RefreshFilter(_snapshot!);
