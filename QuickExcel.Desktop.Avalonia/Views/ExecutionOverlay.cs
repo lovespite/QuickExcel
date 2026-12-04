@@ -13,6 +13,7 @@ namespace QuickExcel.Desktop.Avalonia;
 /// <summary>Keeps short operations visually quiet; input and command guards remain active.</summary>
 internal sealed class ExecutionOverlay : global::Avalonia.Controls.Grid
 {
+    private const int ShowDelayMilliseconds = 100;
     private readonly Window _owner;
     private readonly Control _content;
     private readonly Func<bool> _isComposing;
@@ -64,6 +65,8 @@ internal sealed class ExecutionOverlay : global::Avalonia.Controls.Grid
 
     internal IDisposable BeginOpening(string? path) => Begin(UiText.Get("正在打开工作簿…"), null, Path.GetFileName(path));
 
+    internal IDisposable BeginSaving(string path) => Begin(UiText.Get("正在保存工作簿…"), null, Path.GetFileName(path));
+
     private IDisposable Begin(string title, CancellationTokenSource? cancellation, string? fileName)
     {
         if (IsRunning) throw new InvalidOperationException(UiText.Get("已有计算或脚本正在执行。"));
@@ -73,13 +76,13 @@ internal sealed class ExecutionOverlay : global::Avalonia.Controls.Grid
         ToolTip.SetTip(FileName, fileName);
         // Do not toggle IsEnabled: Fluent's disabled styles flash even when work finishes in one frame.
         _contentHitTestVisible = _content.IsHitTestVisible; _content.IsHitTestVisible = false;
-        _elapsed.Restart(); _timer.Interval = TimeSpan.FromMilliseconds(100); _timer.Start();
+        _elapsed.Restart(); _timer.Interval = TimeSpan.FromMilliseconds(ShowDelayMilliseconds); _timer.Start();
         return _scope = new Scope(this);
     }
 
     private void Update()
     {
-        if (!IsRunning || _elapsed.ElapsedMilliseconds < 100) return;
+        if (!IsRunning || _elapsed.ElapsedMilliseconds < ShowDelayMilliseconds) return;
         _rotation.Angle = _elapsed.Elapsed.TotalMilliseconds * .36 % 360;
         if (_overlay.IsVisible) return;
         _previousFocus = _owner.FocusManager?.GetFocusedElement();

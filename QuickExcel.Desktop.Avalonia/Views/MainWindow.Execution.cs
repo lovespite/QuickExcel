@@ -6,10 +6,15 @@ public sealed partial class MainWindow
     private ExecutionOverlay? _scriptExecution;
     private bool NonExecutionBusy => _workspace.IsBusy && !_execution.IsRunning;
 
-    private IDisposable BeginExecution(string title, CancellationTokenSource cancellation)
+    private IDisposable BeginExecution(string title, CancellationTokenSource cancellation) =>
+        BeginFeedback(overlay => overlay.Begin(title, cancellation));
+
+    private IDisposable BeginSaving(string path) => BeginFeedback(overlay => overlay.BeginSaving(path));
+
+    private IDisposable BeginFeedback(Func<ExecutionOverlay, IDisposable> begin)
     {
-        var main = _execution.Begin(title, cancellation);
-        try { return new ExecutionScope(main, _scriptExecution?.Begin(title, cancellation)); }
+        var main = begin(_execution);
+        try { return new ExecutionScope(main, _scriptExecution is { } scripts ? begin(scripts) : null); }
         catch { main.Dispose(); throw; }
     }
 

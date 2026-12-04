@@ -155,6 +155,45 @@ public sealed partial class MainWindow
             try { await running; Check(false, "Script-window Escape must cancel"); } catch (OperationCanceledException) { }
             Check(!scriptFeedback.IsOverlayVisible && surface.IsVisible && content.IsHitTestVisible && input.Text == "preserved draft", "Script cancellation restores the editor surface and its draft");
             Restored();
+
+            var target = Path.Combine(directory, "保存.xlsq");
+            using (BeginSaving(target))
+                Check(!_execution.IsOverlayVisible && !scriptFeedback.IsOverlayVisible && !_execution.Children[0].IsHitTestVisible,
+                    "A short save guards input without displaying feedback");
+            await Task.Delay(140); Restored();
+            using (BeginSaving(target))
+            {
+                await Visible();
+                for (var i = 0; i < 100 && !scriptFeedback.IsOverlayVisible; i++) await Task.Delay(10);
+                Check(scriptFeedback.IsOverlayVisible && !surface.IsVisible, "A long save covers the script editor too");
+                var panel = (StackPanel)_execution.FileName.Parent!;
+                Check(panel.Children.OfType<TextBlock>().Any(label => label.Text == UiText.Get("正在保存工作簿…")) &&
+                    _execution.FileName.IsVisible && _execution.FileName.Text == Path.GetFileName(target) &&
+                    !_execution.Cancel.IsVisible && !scriptFeedback.Cancel.IsVisible, "Saving shows the destination without offering cancellation");
+            }
+            Restored();
+
+            var files = new SmokeFiles { NextSave = target }; _files = files;
+            var guardedSave = false;
+            void ObserveSave()
+            {
+                if (_workspace.IsBusy)
+                    guardedSave = _execution.IsRunning && scriptFeedback.IsRunning &&
+                        _execution.FileName.Text == Path.GetFileName(target) && _book.IsEffectivelyEnabled;
+            }
+            _workspace.Changed += ObserveSave;
+            try
+            {
+                Check(await SaveAsync(true) && guardedSave && File.Exists(target), "Save As guards both windows while writing the selected file");
+                guardedSave = false;
+                Check(await SaveAsync(false) && guardedSave, "Saving the current file uses the same feedback");
+            }
+            finally { _workspace.Changed -= ObserveSave; }
+            Restored();
+            files.NextSave = Directory.CreateDirectory(Path.Combine(directory, "occupied.xlsq")).FullName;
+            Check(!await SaveAsync(true) && _workspace.FilePath == target && !scriptFeedback.IsRunning && surface.IsVisible && content.IsHitTestVisible,
+                "Failed save retains the current file and releases the script editor");
+            Restored();
         }
         catch (Exception error) { failure = error; }
         finally { _scriptCancellation?.Cancel(); _scriptExecution = null; secondary?.Close(); }

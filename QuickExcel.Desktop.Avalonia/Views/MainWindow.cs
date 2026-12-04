@@ -545,7 +545,15 @@ public sealed partial class MainWindow : Window
             selected = await _files.SaveAsync(new(UiText.Get("保存工作簿"), types, Path.GetFileNameWithoutExtension(current ?? UiText.Get("未命名")) + (migration ? "-v2" : discard ? UiText.Get("-受支持副本") : Document.IsReadOnly ? UiText.Get("-副本") : "") + extension, extension, preferXlsx ? 1 : 0));
         }
         if (selected is null) return false;
-        try { await _workspace.SaveAsync(selected, discard, overwrite); if (!Document.IsDirty) await ClearRecoveryAsync(); _recentFiles.Remember(selected.Path); _status.Text = UiText.Get("已保存 ") + Path.GetFileName(selected.Path) + (_calculationFailure is null ? "" : UiText.Get(" · 部分结果待重算：") + _calculationFailure); return true; }
+        try
+        {
+            using var saving = BeginSaving(selected.Path);
+            await _workspace.SaveAsync(selected, discard, overwrite);
+            if (!Document.IsDirty) await ClearRecoveryAsync();
+            _recentFiles.Remember(selected.Path);
+            _status.Text = UiText.Get("已保存 ") + Path.GetFileName(selected.Path) + (_calculationFailure is null ? "" : UiText.Get(" · 部分结果待重算：") + _calculationFailure);
+            return true;
+        }
         catch (Exception ex) { Error(ex); return false; }
     }
     private async Task History(bool redo) { if (await CommitEditorsAsync()) TryEdit(() => redo ? _workspace.Editor.Redo() : _workspace.Editor.Undo()); }

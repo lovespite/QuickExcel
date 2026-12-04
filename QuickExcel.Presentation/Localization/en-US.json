@@ -2704,6 +2704,7 @@
   "数据已导入，请保存工作簿。": "Data imported. Save the workbook to keep it.",
   "导入 Excel 工作簿": "Import Excel workbook",
   "正在打开工作簿…": "Opening workbook…",
+  "正在保存工作簿…": "Saving workbook…",
   "关闭错误提示": "Dismiss error",
   "正在读取工作簿…": "Reading workbook…",
   "完整工作簿副本": "Complete workbook copy",
