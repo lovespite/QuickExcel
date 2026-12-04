@@ -15,6 +15,9 @@ internal sealed partial class TypedEvaluator(WorkbookSnapshot snapshot, IReadOnl
     IScriptRuntime? runtime, IReadOnlyDictionary<string, ScriptFunctionDescriptor> scripts, Action check)
 {
     public SheetId CurrentSheet { get; set; }
+    private Dictionary<string, WorksheetSnapshot>? _sheets;
+    private WorksheetSnapshot ReferencedSheet(ReferenceNode reference) =>
+        (_sheets ??= snapshot.Sheets.ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase))[reference.Sheet!];
     internal bool ArrayMode { get; set; }
     internal Func<CellAddress, CellValue?>? DerivedValue { get; set; }
     internal Func<IEnumerable<CellAddress>>? DerivedPositions { get; set; }
@@ -81,7 +84,7 @@ internal sealed partial class TypedEvaluator(WorkbookSnapshot snapshot, IReadOnl
             case LocalValueNode local: return _locals[local.Id].Value.Value;
             case ValueNode value: return value.Value;
             case ReferenceNode reference:
-                var sheet = snapshot.Sheets.First(s => s.Name.Equals(reference.Sheet, StringComparison.OrdinalIgnoreCase));
+                var sheet = ReferencedSheet(reference);
                 return reference.IsRange || reference.WholeColumns ? new Range(sheet, reference) : Read(sheet, reference.Row, reference.Column);
             case UnaryNode { Operator: "#" } spill:
                 if (spill.Operand is ValueNode { Value.Kind: CellValueKind.Error } error) return error.Value;

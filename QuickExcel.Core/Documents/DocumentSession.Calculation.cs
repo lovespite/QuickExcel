@@ -5,17 +5,54 @@ namespace QuickExcel.Core;
 
 public sealed partial class DocumentSession
 {
+    // Repeated flags, month numbers and empty results often dominate filled-down formulas.
+    // Scope sharing to one operation. Numeric bits distinguish positive and negative zero.
+    private sealed class ScalarCalculations
+    {
+        private readonly record struct Key(CellValueKind? Kind, long Bits, CalculationState State,
+            long Revision, long Generation, long ScriptGeneration);
+        private readonly Dictionary<Key, CellCalculation> _common = [];
+
+        public CellCalculation Share(CellCalculation calculation)
+        {
+            if (calculation.Array is not null || calculation.BlockedSpill is not null || calculation.Diagnostics.Count != 0)
+                return calculation;
+            long bits = 0;
+            if (calculation.Value is { } value)
+            {
+                switch (value.Kind)
+                {
+                    case CellValueKind.Number when Math.Abs(value.NumberValue) <= 100 && double.IsInteger(value.NumberValue):
+                        bits = BitConverter.DoubleToInt64Bits(value.NumberValue);
+                        break;
+                    case CellValueKind.Boolean: bits = value.BooleanValue ? 1 : 0; break;
+                    case CellValueKind.Text when value.TextValue.Length == 0:
+                    case CellValueKind.Blank: break;
+                    default: return calculation;
+                }
+            }
+            var key = new Key(calculation.Value?.Kind, bits, calculation.State, calculation.InputRevision,
+                calculation.CalculationGeneration, calculation.ScriptGeneration);
+            if (_common.TryGetValue(key, out var existing)) return existing;
+            if (_common.Count < 256) _common.Add(key, calculation);
+            return calculation;
+        }
+    }
+
     // Shared validation/application for published rounds and private action drafts.
     // This method has no session, history, notification or script-event side effects.
     internal static WorkbookSnapshot ApplyCalculation(WorkbookSnapshot snapshot, CalculationResult result, out ImmutableArray<CellChange> cellChanges)
     {
         var sheets = snapshot.Sheets.ToArray();
         var builders = new Dictionary<SheetId, ImmutableDictionary<CellPosition, CellSnapshot>.Builder>();
-        var changes = ImmutableArray.CreateBuilder<CellChange>();
-        var allocation = new FormulaSpillAllocator(snapshot);
-        foreach (var (address, calculation) in result.Cells.OrderBy(p => p.Key.SheetId.Value).ThenBy(p => p.Key.Row).ThenBy(p => p.Key.Column))
+        var changes = ImmutableArray.CreateBuilder<CellChange>(result.Cells.Count);
+        var scalars = new ScalarCalculations();
+        FormulaSpillAllocator? allocation = null;
+        foreach (var (address, calculation) in result.Cells.Where(p => p.Value.Array is not null)
+            .OrderBy(p => p.Key.SheetId.Value).ThenBy(p => p.Key.Row).ThenBy(p => p.Key.Column))
             if (calculation.Array is { } array)
             {
+                allocation ??= new(snapshot);
                 if (calculation.State is not (CalculationState.Fresh or CalculationState.Error) ||
                     !allocation.TryReserve(new(address, array), out _))
                     throw new InvalidOperationException(MessageText.Get("数组结果未通过溢出区域校验，整轮结果未提交。"));
@@ -54,11 +91,11 @@ public sealed partial class DocumentSession
                     calculation.ScriptGeneration, calculation.Diagnostics, oldArray, calculation.BlockedSpill) : calculation;
             var content = calculation.Array is not null && !before.Content.DynamicArray
                 ? CellContent.FromFormula(before.Content.FormulaText, before.Content.StyleId, dynamicArray: true) : before.Content;
-            var after = new CellSnapshot(content, committed);
+            var after = new CellSnapshot(content, scalars.Share(committed));
             builder[new(address.Row, address.Column)] = after;
             changes.Add(new(address, before, after));
         }
-        foreach (var spill in allocation.Spills.Values)
+        foreach (var spill in allocation?.Spills.Values ?? [])
         {
             var sheet = snapshot.GetSheet(spill.Anchor.SheetId); var builder = builders[sheet.Id];
             for (var row = 0; row < spill.Array.Rows; row++)

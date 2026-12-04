@@ -3,7 +3,7 @@ using QuickExcel.Formulas;
 
 namespace QuickExcel.Calculation;
 
-/// <summary>Sparse reference index. Rectangle intervals are indexed by row; no empty cells are allocated.</summary>
+/// <summary>Sparse point lookups and row intervals. Single-column intervals only compete with ranges in that column.</summary>
 public sealed class WorkbookDependencyIndex
 {
     internal sealed class Node(CellSnapshot cell, int order)
@@ -21,33 +21,38 @@ public sealed class WorkbookDependencyIndex
     }
 
     internal Dictionary<CellAddress, Node> Nodes { get; } = [];
-    private readonly Dictionary<SheetId, Interval?> _ranges = [];
+    internal bool CanReusePlan { get; private set; } = true;
+    private const int MultipleColumns = -1;
+    private readonly Dictionary<CellAddress, List<CellAddress>> _points = [];
+    private readonly Dictionary<(SheetId Sheet, int Column), Interval> _ranges = [];
     public IReadOnlySet<CellAddress> CycleMembers { get; }
     public IReadOnlySet<CellAddress> NonPortableCells { get; }
 
     public WorkbookDependencyIndex(WorkbookSnapshot snapshot, CancellationToken cancellationToken = default)
         : this(snapshot, () => cancellationToken.ThrowIfCancellationRequested()) { }
 
-    internal WorkbookDependencyIndex(WorkbookSnapshot snapshot, Action check)
-        : this(snapshot, check, null) { }
+    internal WorkbookDependencyIndex(WorkbookSnapshot snapshot, Action check, bool includePortability = true)
+        : this(snapshot, check, null, includePortability) { }
 
-    internal WorkbookDependencyIndex(WorkbookSnapshot snapshot, Action check, IReadOnlyDictionary<CellAddress, QuickExcel.Core.FormulaSpill>? spills)
+    internal WorkbookDependencyIndex(WorkbookSnapshot snapshot, Action check, IReadOnlyDictionary<CellAddress, QuickExcel.Core.FormulaSpill>? spills,
+        bool includePortability = true)
     {
         var sheets = snapshot.Sheets.ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase);
-        var references = new Dictionary<SheetId, List<Entry>>();
+        var references = new Dictionary<(SheetId Sheet, int Column), List<Entry>>();
+        var depthCheck = new Stack<(FormulaNode Node, int Depth)>();
         var order = 0; var referenceCount = 0;
         foreach (var sheet in snapshot.Sheets)
-        foreach (var (position, cell) in sheet.Cells.OrderBy(p => p.Key.Row).ThenBy(p => p.Key.Column))
+        foreach (var (position, cell) in sheet.Cells.Where(p =>
+            { check(); return p.Value.Content.Kind == CellContentKind.Formula; }).OrderBy(p => p.Key.Row).ThenBy(p => p.Key.Column))
         {
             check();
-            if (cell.Content.Kind != CellContentKind.Formula) continue;
             var address = new CellAddress(sheet.Id, position.Row, position.Column);
             var node = new Node(cell, order++); Nodes.Add(address, node);
             try
             {
                 node.Expression = FormulaBinding.Bind(FormulaSyntax.Parse(cell.Content.FormulaText), snapshot, sheet.Id, position, cell.Content.DynamicArray);
-                node.VisibilityBlocked = SubtotalFunctions.Contains(node.Expression) && SubtotalFunctions.HasUnmodeledFilters(snapshot);
-                var depthCheck = new Stack<(FormulaNode Node, int Depth)>();
+                var subtotal = false; var projectReferences = false;
+                depthCheck.Clear();
                 depthCheck.Push((node.Expression, 0));
                 while (depthCheck.TryPop(out var item))
                 {
@@ -57,34 +62,56 @@ public sealed class WorkbookDependencyIndex
                     {
                         case UnaryNode u: depthCheck.Push((u.Operand, item.Depth + 1)); break;
                         case BinaryNode b: depthCheck.Push((b.Left, item.Depth + 1)); depthCheck.Push((b.Right, item.Depth + 1)); break;
-                        case FunctionNode f: foreach (var a in f.Arguments) depthCheck.Push((a, item.Depth + 1)); break;
+                        case FunctionNode f:
+                            node.Script |= !StandardFunctions.Signatures.ContainsKey(f.Name);
+                            // TEXT validates a referenced format against its literal value at bind time.
+                            if (f.Name == "TEXT" && f.Arguments.Count == 2 && f.Arguments[1] is ReferenceNode)
+                                CanReusePlan = false;
+                            subtotal |= f.Name == "SUBTOTAL";
+                            projectReferences |= ConditionalRanges.IsFunction(f.Name) || ReferenceFunctions.IsPosition(f.Name) || ReferenceFunctions.IsDimension(f.Name);
+                            foreach (var a in f.Arguments) depthCheck.Push((a, item.Depth + 1));
+                            break;
                         case LetNode let:
                             depthCheck.Push((let.Body, item.Depth + 1));
                             foreach (var b in let.Bindings) depthCheck.Push((b.Value, item.Depth + 1));
                             break;
                     }
                 }
-                foreach (var part in FormulaSyntax.Walk(ConditionalRanges.ForDependencies(node.Expression)).Concat(SubtotalFunctions.FilterDependencies(node.Expression, snapshot)))
+                // Most expressions use their bound references unchanged. Avoid cloning their
+                // entire syntax tree and searching it again for filter dependencies.
+                node.VisibilityBlocked = subtotal && SubtotalFunctions.HasUnmodeledFilters(snapshot);
+                var parts = FormulaSyntax.Walk(projectReferences ? ConditionalRanges.ForDependencies(node.Expression) : node.Expression);
+                if (subtotal) parts = parts.Concat(SubtotalFunctions.FilterDependencies(node.Expression, snapshot));
+                foreach (var part in parts)
                 {
                     check();
                     if (part is FunctionNode function)
                     {
-                        node.Script |= !StandardFunctions.Signatures.ContainsKey(function.Name);
                         node.Volatile |= function.Name is "TODAY" or "NOW" or "SUBTOTAL";
                     }
                     if (part is not ReferenceNode reference) continue;
                     node.Volatile |= reference.SourceExpression is FunctionNode { Name: "OFFSET" or "INDIRECT" };
                     var target = sheets[reference.Sheet!].Id;
-                    if (!references.TryGetValue(target, out var entries)) references[target] = entries = [];
                     if (++referenceCount > 2_000_000) throw new InvalidOperationException("公式引用索引超过 2,000,000 项。");
+                    if (reference.Row == reference.EndRow && reference.Column == reference.EndColumn)
+                    {
+                        var point = new CellAddress(target, reference.Row, reference.Column);
+                        if (!_points.TryGetValue(point, out var uses)) _points[point] = uses = new(1);
+                        if (uses.Count == 0 || uses[^1] != address) uses.Add(address);
+                        continue;
+                    }
+                    var key = (target, reference.Column == reference.EndColumn ? reference.Column : MultipleColumns);
+                    if (!references.TryGetValue(key, out var entries)) references[key] = entries = [];
                     entries.Add(new(reference, address));
                 }
-                if (FormulaSyntax.TryPrintPortable(node.Expression, out var portable)) node.PortableFormula = portable;
+                if (includePortability && FormulaSyntax.TryPrintPortable(node.Expression, out var portable)) node.PortableFormula = portable;
             }
             catch (Exception e) when (e is FormatException or OverflowException)
             { node.ParseError = e.Message; node.Expression = new ValueNode(CellValue.FromError(CellErrorCode.Value)); }
+            if (node.Script || node.Volatile || node.VisibilityBlocked || node.ParseError is not null)
+                CanReusePlan = false;
         }
-        foreach (var (sheet, entries) in references) { check(); _ranges[sheet] = Interval.Build(entries); }
+        foreach (var (key, entries) in references) { check(); _ranges[key] = Interval.Build(entries)!; }
         var edges = 0;
         foreach (var (address, node) in Nodes)
         {
@@ -114,7 +141,7 @@ public sealed class WorkbookDependencyIndex
             }
         }
         CycleMembers = FindCycles(check);
-        NonPortableCells = Closure(Nodes.Where(p => p.Value.Script || p.Value.VisibilityBlocked || p.Value.ParseError is not null || p.Value.PortableFormula is null || !p.Value.Cell.Content.DynamicArray && p.Value.Expression is ReferenceNode { IsRange: true }
+        NonPortableCells = !includePortability ? new HashSet<CellAddress>() : Closure(Nodes.Where(p => p.Value.Script || p.Value.VisibilityBlocked || p.Value.ParseError is not null || p.Value.PortableFormula is null || !p.Value.Cell.Content.DynamicArray && p.Value.Expression is ReferenceNode { IsRange: true }
             || FormulaSyntax.Walk(p.Value.Expression).OfType<FunctionNode>().Any(f => !StandardFunctions.AcceptsArguments(f.Name, f.Arguments.Count))
             || FormulaSyntax.Walk(p.Value.Expression).OfType<ValueNode>().Any(n => n.Value.Kind == CellValueKind.Error && n.Value.ErrorCode is CellErrorCode.Cycle or CellErrorCode.Script))
             .Select(p => p.Key).Concat(CycleMembers), check);
@@ -145,16 +172,24 @@ public sealed class WorkbookDependencyIndex
         return found;
     }
 
-    internal IEnumerable<CellAddress> DirectDependents(CellAddress address, Action check) =>
-        _ranges.TryGetValue(address.SheetId, out var root) && root is not null
-            ? root.Query(address.Row, address.Column, check) : [];
+    internal IEnumerable<CellAddress> DirectDependents(CellAddress address, Action check)
+    {
+        if (_points.TryGetValue(address, out var uses))
+            foreach (var dependent in uses) { check(); yield return dependent; }
+        if (_ranges.TryGetValue((address.SheetId, address.Column), out var column))
+            foreach (var dependent in column.Query(address.Row, address.Column, check)) yield return dependent;
+        if (_ranges.TryGetValue((address.SheetId, MultipleColumns), out var rectangle))
+            foreach (var dependent in rectangle.Query(address.Row, address.Column, check)) yield return dependent;
+    }
 
     // Iterative Kosaraju avoids overflowing the managed stack on long workbook chains.
     private HashSet<CellAddress> FindCycles(Action check)
     {
         var visited = new HashSet<CellAddress>(); var finish = new List<CellAddress>();
-        foreach (var start in Nodes.Keys)
+        foreach (var (start, node) in Nodes)
         {
+            check();
+            if (node.Dependencies.Count == 0 && node.Dependents.Count == 0) continue;
             if (!visited.Add(start)) continue;
             var stack = new Stack<(CellAddress Address, IEnumerator<CellAddress> Edges)>();
             stack.Push((start, Nodes[start].Dependencies.GetEnumerator()));

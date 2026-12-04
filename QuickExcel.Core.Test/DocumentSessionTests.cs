@@ -164,6 +164,49 @@ public sealed class DocumentSessionTests
     }
 
     [Fact]
+    public void RepeatedFormulaCachesFitHistoryBeforeAndAfterCalculation()
+    {
+        var cells = Enumerable.Range(0, 100).ToDictionary(row => new CellPosition(row, 0),
+            _ => new CellSnapshot(CellContent.FromFormula("=1"), new(CellValue.FromNumber(1), CalculationState.Stale, 0, 0, 0)));
+        using var session = new DocumentSession(new WorkbookSnapshot(Guid.NewGuid(), 0, ExcelDateSystem.Windows1900,
+            [new WorksheetSnapshot(SheetId.New(), "Sheet1", cells)]), historyBudgetBytes: 40 * 1024);
+        session.Execute(new SetCellsCommand([Edit(session, 100, "first")]));
+        Assert.Same(Cell(session, 0).Calculation, Cell(session, 99).Calculation);
+        var request = session.BeginCalculation();
+        var results = Enumerable.Range(0, 100).ToDictionary(row => Address(session, row),
+            _ => Calculation(request, CellValue.FromNumber(1)));
+        Assert.True(session.TryCommitCalculation(new(request.Stamp, results)));
+        Assert.Equal(CalculationState.Fresh, Cell(session, 0).Calculation!.State);
+        Assert.Same(Cell(session, 0).Calculation, Cell(session, 99).Calculation);
+        session.Execute(new SetCellsCommand([Edit(session, 100, "second")]));
+        Assert.InRange(session.HistoryBytes, 1, session.HistoryBudgetBytes);
+        Assert.Equal(CalculationState.Stale, Cell(session, 0).Calculation!.State);
+        Assert.True(session.Undo());
+        Assert.Equal("first", Cell(session, 100).Value.TextValue);
+        Assert.True(session.Redo());
+        Assert.Equal("second", Cell(session, 100).Value.TextValue);
+    }
+
+    [Fact]
+    public void SharingScalarCachesPreservesSignedZerosGenerationsAndDiagnostics()
+    {
+        var zero = CellValue.FromNumber(0);
+        CellCalculation[] caches = [
+            new(zero, CalculationState.Fresh, 0, 0, 0),
+            new(CellValue.FromNumber(-0.0), CalculationState.Fresh, 0, 0, 0),
+            new(zero, CalculationState.Fresh, 0, 1, 0),
+            new(zero, CalculationState.Fresh, 0, 0, 0, ["note"])];
+        var sheet = new WorksheetSnapshot(SheetId.New(), "Sheet1", caches.Select((cache, row) =>
+            new KeyValuePair<CellPosition, CellSnapshot>(new(row, 0), new(CellContent.FromFormula("=0"), cache))));
+        using var session = new DocumentSession(new WorkbookSnapshot(Guid.NewGuid(), 0, ExcelDateSystem.Windows1900, [sheet]));
+        session.Execute(new SetCellsCommand([Edit(session, 4, "edit")]));
+        Assert.False(double.IsNegative(Cell(session, 0).Value.NumberValue));
+        Assert.True(double.IsNegative(Cell(session, 1).Value.NumberValue));
+        Assert.Equal(1, Cell(session, 2).Calculation!.CalculationGeneration);
+        Assert.Equal("note", Assert.Single(Cell(session, 3).Calculation!.Diagnostics));
+    }
+
+    [Fact]
     public void EditingScriptPreservesCellUndoAndNeverRestoresExecutionPermission()
     {
         using var session = Session();

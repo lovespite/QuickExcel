@@ -365,3 +365,4 @@ FodyWeavers.xsd
 example/
 .DS_Store
 .vscode/
+examples/demo.xlsx

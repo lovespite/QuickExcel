@@ -15,7 +15,7 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
     private readonly IScriptRuntimeFactory _factory = runtimeFactory ?? throw new ArgumentNullException(nameof(runtimeFactory));
     private readonly object _gate = new();
     private Cache? _cache;
-    private sealed record Cache(CalculationRequest Request, CalculationResult Result);
+    private sealed record Cache(CalculationRequest Request, CalculationResult Result, WorkbookDependencyIndex? Plan);
 
     public CalculationResult Calculate(CalculationRequest request, CancellationToken cancellationToken = default)
     {
@@ -50,11 +50,8 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
         }
         if (request.ScriptsEnabled && !request.Snapshot.ScriptModules.CanExecute)
             throw new NotSupportedException(MessageText.Get(ScriptModuleSet.MigrationMessage));
-        var index = new WorkbookDependencyIndex(request.Snapshot, Check);
-        if (index.Nodes.Values.Any(n => n.Cell.Content.DynamicArray || DynamicArrayFunctions.UsesArrays(n.Expression)))
-            return ArrayCalculationRound.Calculate(request with { CancellationToken = cancellationToken }, _factory, Check, timer);
         Cache? prior; lock (_gate) prior = _cache;
-        var reusable = !request.ForceFull && !request.ScriptsEnabled && !index.Nodes.Values.Any(n => n.Script)
+        var sameContext = !request.ScriptsEnabled
             && prior is not null && !prior.Request.ScriptsEnabled
             && prior.Request.Stamp.SessionId == request.Stamp.SessionId
             && prior.Request.Stamp.ScriptGeneration == request.Stamp.ScriptGeneration
@@ -63,18 +60,34 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
             && prior.Request.Snapshot.TextCompatibilityVersion == request.Snapshot.TextCompatibilityVersion
             && prior.Request.Snapshot.ScriptSource == request.Snapshot.ScriptSource
             && prior.Request.Snapshot.DefinedNames.SequenceEqual(request.Snapshot.DefinedNames)
-            && prior.Request.Snapshot.Sheets.Select(s => (s.Id, s.Name)).SequenceEqual(request.Snapshot.Sheets.Select(s => (s.Id, s.Name)));
-        var affected = reusable ? index.AffectedBy(Changed(prior!.Request.Snapshot, request.Snapshot, Check), Check) : index.Nodes.Keys.ToHashSet();
-        affected.UnionWith(index.Closure(index.Nodes.Where(p => p.Value.Volatile).Select(p => p.Key), Check));
-        var cells = new Dictionary<CellAddress, CellCalculation>();
+            && prior.Request.Snapshot.Sheets.Select(s => (s.Id, s.Name, s.Data)).SequenceEqual(request.Snapshot.Sheets.Select(s => (s.Id, s.Name, s.Data)));
+        // A forced round still evaluates every formula. It can reuse the bound graph
+        // when only literal inputs or calculation stamps changed.
+        var plan = sameContext ? prior!.Plan : null;
+        var edits = new List<CellAddress>();
+        if (sameContext && (!request.ForceFull || plan is not null))
+            foreach (var (address, formulaChanged) in Changed(prior!.Request.Snapshot, request.Snapshot, Check))
+            {
+                if (formulaChanged) plan = null;
+                if (!request.ForceFull) edits.Add(address);
+                else if (plan is null) break;
+            }
+        var index = plan ?? new WorkbookDependencyIndex(request.Snapshot, Check, includePortability: false);
+        if (plan is null && index.Nodes.Values.Any(n => n.Cell.Content.DynamicArray || DynamicArrayFunctions.UsesArrays(n.Expression)))
+            return ArrayCalculationRound.Calculate(request with { CancellationToken = cancellationToken }, _factory, Check, timer);
+        var reusable = sameContext && !request.ForceFull && !index.Nodes.Values.Any(n => n.Script);
+        var affected = reusable ? index.AffectedBy(edits, Check) : null;
+        if (reusable) affected!.UnionWith(index.Closure(index.Nodes.Where(p => p.Value.Volatile).Select(p => p.Key), Check));
+        var cells = new Dictionary<CellAddress, CellCalculation>(index.Nodes.Count);
         var diagnostics = new List<string>();
         var evaluated = 0; var reused = 0;
         void Store(CellAddress address, CellValue? value, CalculationState state, IEnumerable<string>? messages = null)
         {
             var stamp = request.Stamp;
-            var notes = (messages ?? []).Take(20).Select(m => m.Length > 2000 ? m[..2000] : m).ToArray();
+            var notes = messages is null || messages.TryGetNonEnumeratedCount(out var count) && count == 0
+                ? [] : messages.Take(20).Select(m => m.Length > 2000 ? m[..2000] : m).ToArray();
             cells[address] = new(value, state, stamp.InputRevision, stamp.CalculationGeneration, stamp.ScriptGeneration, notes);
-            if (diagnostics.Count >= 100) return;
+            if (notes.Length == 0 || diagnostics.Count >= 100) return;
             var sheet = request.Snapshot.GetSheet(address.SheetId);
             foreach (var note in notes)
             {
@@ -97,7 +110,7 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
             }
         }
         var evaluator = new TypedEvaluator(request.Snapshot, cells, runtime, functions, Check);
-        var unavailable = index.Nodes.Where(p => p.Value.VisibilityBlocked || FormulaSyntax.Walk(p.Value.Expression).OfType<FunctionNode>().Any(f =>
+        var unavailable = index.Nodes.Where(p => p.Value.VisibilityBlocked || p.Value.Script && FormulaSyntax.Walk(p.Value.Expression).OfType<FunctionNode>().Any(f =>
             !StandardFunctions.Signatures.ContainsKey(f.Name) && (!functions.ContainsKey(f.Name) || f.Name.StartsWith("_xlfn.", StringComparison.OrdinalIgnoreCase) || f.Name.StartsWith("_xlws.", StringComparison.OrdinalIgnoreCase))))
             .Select(p => p.Key);
         var blockedByUnavailable = index.Closure(unavailable, Check);
@@ -153,7 +166,7 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
             // Release graph edges in exactly the original priority order, but flush before a
             // consumer reads a pending result or any non-batchable expression executes.
             if (!canBatch || node.Dependencies.Overlaps(queuedAddresses)) Flush();
-            if (reusable && !affected.Contains(address) && prior!.Result.Cells.TryGetValue(address, out var cached)
+            if (reusable && !affected!.Contains(address) && prior!.Result.Cells.TryGetValue(address, out var cached)
                 && cached.State is CalculationState.Fresh or CalculationState.Error)
             {
                 Store(address, cached.Value, cached.State, cached.Diagnostics); reused++;
@@ -227,20 +240,36 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
         if (!request.IsProvisional) lock (_gate)
             if (_cache is null || _cache.Request.Stamp.SessionId != request.Stamp.SessionId
                 || _cache.Request.Stamp.CalculationGeneration <= request.Stamp.CalculationGeneration)
-                _cache = new(request, result);
+                _cache = new(request, result, !request.ScriptsEnabled && index.CanReusePlan ? index : null);
         return result;
     }
 
-    private static IEnumerable<CellAddress> Changed(WorkbookSnapshot before, WorkbookSnapshot after, Action check)
+    private static IEnumerable<(CellAddress Address, bool FormulaChanged)> Changed(WorkbookSnapshot before, WorkbookSnapshot after, Action check)
     {
         foreach (var sheet in after.Sheets)
         {
             var old = before.GetSheet(sheet.Id);
-            foreach (var position in sheet.Cells.Keys.Union(old.Cells.Keys))
+            if (ReferenceEquals(sheet.Cells, old.Cells)) continue;
+            // Commits replace calculation stamps but keep positions. Walk both maps
+            // together, checking the keys before using the corresponding old value.
+            using var previous = old.Cells.GetEnumerator();
+            var added = 0;
+            foreach (var (position, cell) in sheet.Cells)
             {
                 check();
-                if (sheet.Cells.GetValueOrDefault(position)?.Content != old.Cells.GetValueOrDefault(position)?.Content)
-                    yield return new(sheet.Id, position.Row, position.Column);
+                var prior = previous.MoveNext() && previous.Current.Key == position
+                    ? previous.Current.Value : old.Cells.GetValueOrDefault(position);
+                if (prior is null) added++;
+                if (prior?.Content != cell.Content)
+                    yield return (new(sheet.Id, position.Row, position.Column),
+                        prior?.Content.Kind == CellContentKind.Formula || cell.Content.Kind == CellContentKind.Formula);
+            }
+            if (old.Cells.Count + added == sheet.Cells.Count) continue;
+            foreach (var (position, cell) in old.Cells)
+            {
+                check();
+                if (!sheet.Cells.ContainsKey(position))
+                    yield return (new(sheet.Id, position.Row, position.Column), cell.Content.Kind == CellContentKind.Formula);
             }
         }
     }

@@ -151,7 +151,21 @@ internal static class PackageIO
             while (reader.Read())
             {
                 if (reader.Depth > 64) throw new InvalidDataException("XML 层级超过 64。");
-                budget.Parse(128L + reader.Value.Length * 2L + reader.AttributeCount * 128L);
+                // XDocument retains one XElement per opening tag. The closing tag
+                // adds no object. Budget its attributes, child nodes and strings separately.
+                var nodeBytes = reader.NodeType switch
+                {
+                    XmlNodeType.Element => 96,
+                    XmlNodeType.EndElement => 0,
+                    _ => 128
+                };
+                budget.Parse(nodeBytes + reader.Value.Length * 2L + reader.AttributeCount * 128L);
+                if (reader.NodeType == XmlNodeType.Element && reader.MoveToFirstAttribute())
+                {
+                    do { budget.Parse(reader.Value.Length * 2L); }
+                    while (reader.MoveToNextAttribute());
+                    reader.MoveToElement();
+                }
             }
         }
         using var stream = new MemoryStream(bytes, false);

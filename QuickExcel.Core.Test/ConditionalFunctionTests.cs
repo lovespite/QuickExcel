@@ -83,6 +83,30 @@ public sealed class ConditionalFunctionTests
     }
 
     [Fact]
+    public void RepeatedDenseColumnsUseCurrentFormulaValuesAndCountMissingCells()
+    {
+        var cells = Enumerable.Range(0, 199).Select(i => (i, 0, N(1))).ToList();
+        cells.AddRange([(0, 1, F("=A1*10")), (199, 1, N(7)),
+            (0, 2, F("=SUMIF(A1:A200,1,B1)")),
+            (1, 2, F("=SUMIF(A1:A200,\"\",B1)")),
+            (2, 2, F("=COUNTIFS(A1:A200,1,B1:B200,\">0\")")),
+            (3, 2, F("=COUNTBLANK(B1:B200)")),
+            (4, 2, F("=AVERAGEIF(A1:A200,\">0\",B1)"))]);
+        var sheet = Sheet("S", cells.ToArray());
+        using var session = new DocumentSession(Book(sheet));
+        var calculator = new WorkbookCalculator(new NoScripts());
+        void Verify(params double[] expected)
+        {
+            Calculate(session, calculator);
+            for (var row = 0; row < expected.Length; row++)
+                Assert.Equal(CellValue.FromNumber(expected[row]), session.Snapshot.Sheets[0].GetCell(row, 2)!.Value);
+        }
+        Verify(10, 7, 1, 198, 10);
+        session.Execute(new SetCellsCommand([new(new(sheet.Id, 0, 0), N(2).Content)]));
+        Verify(0, 7, 0, 198, 20);
+    }
+
+    [Fact]
     public void NamedRangesAndMaximumCriterionPairsUseTheSameBindingAndShapeRules()
     {
         var sheet = Sheet("S", (0, 0, N(1)), (1, 0, N(2)), (0, 1, N(10)), (1, 1, N(20)),

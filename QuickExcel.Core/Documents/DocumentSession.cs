@@ -143,7 +143,8 @@ public sealed partial class DocumentSession : IDisposable
                     _redo.Count != 0 || before.Revision <= _savedRevision)
                     throw new InvalidOperationException(MessageText.Get("粘贴选项已过期，请重新粘贴。"));
                 // Keep navigation while preparing and validating against the original destination.
-                before = replaced.Value.Before.WithSheets(replaced.Value.Before.Sheets.Select(s =>
+                var original = replaced.Value.Start.Restore();
+                before = original.WithSheets(original.Sheets.Select(s =>
                     s.WithView(_snapshot.GetSheet(s.Id).View))).WithActiveSheet(_snapshot.ActiveSheetId).WithRevision(_snapshot.Revision);
             }
             if (before.FileState?.FormulaReadOnly == true && action?.ConsoleSource is null) throw new InvalidOperationException(MessageText.Get(WorkbookFileState.FormulaReadOnlyMessage));
@@ -200,17 +201,20 @@ public sealed partial class DocumentSession : IDisposable
                 var sourceChanged = command is UpdateScriptSourceCommand or UpdateScriptModulesCommand or UpdateScriptSignatureCommand || !ReferenceEquals(before.ScriptModules, draft.Snapshot.ScriptModules);
                 var revised = draft.Snapshot.WithRevision(checked(before.Revision + 1));
                 var after = draft.CalculationUnchanged ? CarryCalculationRevision(revised, before.Revision) : Invalidate(revised);
-                var entry = sourceChanged ? null : new HistoryEntry(before, after, draft.Changes, draft.StructureChanged, draft.CalculationUnchanged) { IsCellPaste = cellPaste };
                 var previous = replaced ?? (includeWithPreviousEdit && _redo.Count == 0 && before.Revision > _savedRevision &&
                     _undo.Last?.Value.After.Revision == before.Revision ? _undo.Last : null);
-                if (previous is not null && entry is not null)
+                HistoryEntry? entry = null;
+                if (!sourceChanged)
                 {
-                    var first = previous.Value;
-                    var addresses = first.Changes.Concat(entry.Changes).DistinctBy(c => c.Address).ToImmutableArray();
-                    entry = new(first.Before, after, ActualChanges(first.Before, after, addresses),
-                        first.StructureChanged || entry.StructureChanged, false) { IsCellPaste = cellPaste || first.IsCellPaste };
+                    var first = previous?.Value;
+                    var start = first?.Start ?? HistoryFrame.Capture(before, _undo.Last?.Value.End);
+                    var changes = first is null ? draft.Changes : ActualChanges(start.Restore(), after,
+                        first.Changes.Concat(draft.Changes).DistinctBy(c => c.Address).ToImmutableArray());
+                    entry = new(start, HistoryFrame.Capture(after, start), changes,
+                        draft.StructureChanged || first?.StructureChanged == true, first is null && draft.CalculationUnchanged)
+                        { IsCellPaste = cellPaste || first?.IsCellPaste == true };
                 }
-                if (entry is not null && entry.Bytes > HistoryBudgetBytes)
+                if (entry is not null && entry.StandaloneBytes > HistoryBudgetBytes)
                     throw new InvalidOperationException(MessageText.Get("此操作超过撤销历史容量，尚未修改工作簿。请缩小操作范围。"));
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!sourceChanged)
@@ -376,13 +380,14 @@ public sealed partial class DocumentSession : IDisposable
             var entry = redo ? _redo.Pop() : _undo.Last!.Value;
             if (!redo) _undo.RemoveLast();
             // Script text has its own editor history. Cell undo never reverts source or grants execution.
-            var restored = (redo ? entry.After : entry.Before).WithScriptModules(before.ScriptModules)
+            var frame = redo ? entry.End : entry.Start;
+            var restored = frame.Stored.WithScriptModules(before.ScriptModules)
                 .WithRevision(checked(before.Revision + 1));
             // Presentation history must use the current caches, not historical results that
             // may predate a script change, a failed calculation or a newer manual calculation.
             _snapshot = entry.CalculationUnchanged
                 ? CarryCalculationRevision(RestoreCurrentCalculations(restored, before), before.Revision)
-                : Invalidate(restored);
+                : Invalidate(restored, frame);
             AdvanceCalculationGeneration();
             if (redo) _undo.AddLast(entry); else _redo.Push(entry);
             if (!entry.CalculationUnchanged) _diagnostics = [];
@@ -456,7 +461,7 @@ public sealed partial class DocumentSession : IDisposable
             if (_undo.Last is { } last && last.Value.After.Revision == _snapshot.Revision)
             {
                 _historyBytes -= last.Value.Bytes;
-                last.Value = last.Value with { After = _snapshot };
+                last.Value = last.Value with { End = HistoryFrame.Capture(_snapshot, last.Value.Start) };
                 _historyBytes += last.Value.Bytes;
                 TrimHistory();
             }
@@ -509,7 +514,11 @@ public sealed partial class DocumentSession : IDisposable
                     snapshots.Add(snapshot, bound = snapshot.WithFileState(state));
                 return bound;
             }
-            HistoryEntry BindEntry(HistoryEntry entry) => entry with { Before = Bind(entry.Before), After = Bind(entry.After) };
+            HistoryEntry BindEntry(HistoryEntry entry) => entry with
+            {
+                Start = entry.Start with { Stored = Bind(entry.Before) },
+                End = entry.End with { Stored = Bind(entry.After) }
+            };
             _snapshot = Bind(_snapshot);
             for (var node = _undo.First; node is not null; node = node.Next) node.Value = BindEntry(node.Value);
             var redo = _redo.ToArray(); _redo.Clear();
@@ -534,9 +543,10 @@ public sealed partial class DocumentSession : IDisposable
     private bool Matches(CalculationStamp stamp) => !_closed && stamp.SessionId == SessionId && stamp.InputRevision == _snapshot.Revision
         && stamp.CalculationGeneration == _calculationGeneration && stamp.ScriptGeneration == _scriptGeneration;
 
-    private static WorkbookSnapshot Invalidate(WorkbookSnapshot snapshot)
+    private static WorkbookSnapshot Invalidate(WorkbookSnapshot snapshot, HistoryFrame? history = null)
     {
         var anyChanged = false;
+        var scalars = new ScalarCalculations();
         var sheets = snapshot.Sheets.Select(sheet =>
         {
             var cells = sheet.Cells.ToBuilder();
@@ -553,8 +563,13 @@ public sealed partial class DocumentSession : IDisposable
                 var old = cell.Calculation;
                 var state = old?.State == CalculationState.Blocked ? CalculationState.Blocked
                     : old?.Value is null ? CalculationState.Dirty : CalculationState.Stale;
-                cells[position] = new(cell.Content, new(old?.Value, state, old?.InputRevision ?? snapshot.Revision,
-                    old?.CalculationGeneration ?? 0, old?.ScriptGeneration ?? 0, old?.Diagnostics, old?.Array, old?.BlockedSpill), cell.SpillOwner);
+                var stamp = history?.Version(sheet.Id, cell);
+                var invalid = scalars.Share(stamp is { } version ? version.Apply(old!, state) :
+                    old is not null && old.State == state ? old :
+                    new(old?.Value, state, old?.InputRevision ?? snapshot.Revision,
+                        old?.CalculationGeneration ?? 0, old?.ScriptGeneration ?? 0, old?.Diagnostics, old?.Array, old?.BlockedSpill));
+                if (ReferenceEquals(invalid, old)) continue;
+                cells[position] = new(cell.Content, invalid, cell.SpillOwner);
                 changed = true;
             }
             anyChanged |= changed;
@@ -579,16 +594,19 @@ public sealed partial class DocumentSession : IDisposable
     // late calculations/actions. Content/structure undo still invalidates calculations.
     private static WorkbookSnapshot CarryCalculationRevision(WorkbookSnapshot snapshot, long previousRevision)
     {
+        var scalars = new ScalarCalculations();
         return snapshot.WithSheets(snapshot.Sheets.Select(sheet =>
         {
             ImmutableDictionary<CellPosition, CellSnapshot>.Builder? cells = null;
             foreach (var (position, cell) in sheet.Cells)
-                if ((cell.Content.Kind == CellContentKind.Formula || cell.SpillOwner is not null) && cell.Calculation is { } cache &&
-                    cache.InputRevision == previousRevision && cache.State is CalculationState.Fresh or CalculationState.Error)
+                if ((cell.Content.Kind == CellContentKind.Formula || cell.SpillOwner is not null) && cell.Calculation is { } cache)
                 {
+                    var carried = scalars.Share(cache.InputRevision == previousRevision && cache.State is CalculationState.Fresh or CalculationState.Error
+                        ? new(cache.Value, cache.State, snapshot.Revision, cache.CalculationGeneration,
+                            cache.ScriptGeneration, cache.Diagnostics, cache.Array, cache.BlockedSpill) : cache);
+                    if (ReferenceEquals(carried, cache)) continue;
                     cells ??= sheet.Cells.ToBuilder();
-                    cells[position] = new(cell.Content, new(cache.Value, cache.State, snapshot.Revision,
-                        cache.CalculationGeneration, cache.ScriptGeneration, cache.Diagnostics, cache.Array, cache.BlockedSpill), cell.SpillOwner);
+                    cells[position] = new(cell.Content, carried, cell.SpillOwner);
                 }
             return cells is null ? sheet : sheet.WithCells(cells.ToImmutable());
         }));
@@ -600,6 +618,13 @@ public sealed partial class DocumentSession : IDisposable
         {
             _historyBytes -= first.Value.Bytes;
             _undo.RemoveFirst();
+            // The oldest surviving frame now owns the shared baseline charge.
+            if (_undo.First is { } next)
+            {
+                var start = next.Value.Start;
+                _historyBytes += start.FullBytes - start.AddedBytes;
+                next.Value = next.Value with { Start = start with { AddedBytes = start.FullBytes } };
+            }
             DiscardedHistoryCount++;
         }
     }
@@ -697,12 +722,15 @@ public sealed partial class DocumentSession : IDisposable
                 ResetScriptRuntime();
     }
 
-    private sealed record HistoryEntry(WorkbookSnapshot Before, WorkbookSnapshot After, ImmutableArray<CellChange> Changes, bool StructureChanged, bool CalculationUnchanged)
+    private sealed record HistoryEntry(HistoryFrame Start, HistoryFrame End, ImmutableArray<CellChange> Changes, bool StructureChanged, bool CalculationUnchanged)
     {
+        public WorkbookSnapshot Before => Start.Stored;
+        public WorkbookSnapshot After => End.Stored;
+        public long StandaloneBytes => Bytes + Start.FullBytes - Start.AddedBytes;
         public bool IsCellPaste { get; init; }
         // Unchanged immutable input and metadata are shared. Count changed payloads and copied formula caches.
         public long Bytes => 1024L + Changes.Sum(change => Estimate(change.Before) + Estimate(change.After) + 256L)
-            + FormulaCaches(Before) + FormulaCaches(After)
+            + Start.AddedBytes + End.AddedBytes
             + After.LocalStorage.HistoryBytesFrom(Before.LocalStorage)
             + (ReferenceEquals(Before.PackageFiles, After.PackageFiles) ? 0 : Before.PackageFiles.Bytes + After.PackageFiles.Bytes)
             + (ReferenceEquals(Before.FileState, After.FileState) ? 0 : (Before.FileState?.OriginalWorkbook.Length ?? 0L) + (After.FileState?.OriginalWorkbook.Length ?? 0L))
@@ -742,11 +770,6 @@ public sealed partial class DocumentSession : IDisposable
             }
             return bytes;
         }
-        private static long FormulaCaches(WorkbookSnapshot snapshot) => snapshot.Sheets.Sum(sheet => sheet.Cells.Values
-            .Where(cell => cell.Content.Kind == CellContentKind.Formula || cell.SpillOwner is not null).Sum(cell => 256L
-                + (cell.Calculation?.Value is { Kind: CellValueKind.Text } value ? value.TextValue.Length * 2L : 0)
-                + (cell.Calculation?.Array is { } array ? array.Values.Length * 32L + array.Values.Where(v => v.Kind == CellValueKind.Text).Sum(v => v.TextValue.Length * 2L) : 0)
-                + (cell.Calculation?.Diagnostics.Sum(message => 32L + message.Length * 2L) ?? 0)));
         private static long Estimate(CellSnapshot? cell) => cell is null ? 0 : 256L + 2L * (cell.Content.PhoneticProperties?.FontXml.Length ?? 0)
             + (cell.Content.Kind == CellContentKind.Formula ? cell.Content.FormulaText.Length * 2L
                 : cell.Content.RichText is { } rich ? RichTextEditing.EstimatedBytes(rich)

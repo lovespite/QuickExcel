@@ -28,7 +28,7 @@ public static class FormulaBinding
         OrderStatisticFunctions.Validate(bound);
         TextFunctions.Validate(bound, snapshot, arrayContext);
         CommonArrayModes.Validate(bound);
-        if (!arrayContext && !DynamicArrayFunctions.UsesArrays(bound)) ScalarFormulaModes.Validate(bound);
+        if (!arrayContext) ScalarFormulaModes.Validate(bound);
         return bound;
     }
 

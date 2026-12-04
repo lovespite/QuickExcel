@@ -22,6 +22,39 @@ public sealed class M3CalculationTests
     private static CalculationResult Calculate(WorkbookSnapshot book) => new WorkbookCalculator(new NoScripts()).Calculate(Request(book));
 
     [Fact]
+    public void ForcedRoundsEvaluateUnchangedFormulasAndUseCurrentInputs()
+    {
+        var sheet = Sheet("Data", (0, 0, N(3)), (0, 1, F("=A1+1")), (0, 2, F("=7")));
+        using var session = new DocumentSession(Book(sheet));
+        var calculator = new WorkbookCalculator(new NoScripts());
+        Assert.True(session.TryCommitCalculation(calculator.Calculate(session.BeginCalculation())));
+        session.Execute(new SetCellsCommand([new(new(sheet.Id, 0, 0), N(5).Content)]));
+        var full = calculator.Calculate(session.BeginCalculation() with { ForceFull = true });
+        Assert.Equal(2, full.Statistics!.EvaluatedCount);
+        Assert.Equal(0, full.Statistics.ReusedCount);
+        Assert.Equal(CellValue.FromNumber(6), C(full, sheet, 0, 1).Value);
+        Assert.True(session.TryCommitCalculation(full));
+    }
+
+    [Fact]
+    public void OverlappingPointColumnAndRectangleDependenciesIncludeMissingInputsAndRespectBoundaries()
+    {
+        var input = Sheet("Input", (1, 1, F("=3")));
+        var output = Sheet("Output", (0, 0, F("=Input!B2+Input!B2+SUM(Input!B2:B3)+SUM(Input!A1:B2)")),
+            (0, 1, F("=SUM(Input!C2:C3)")), (0, 2, F("=A1*2")));
+        var book = Book(output, input);
+        var index = new WorkbookDependencyIndex(book);
+        var first = new CellAddress(output.Id, 0, 0);
+        var downstream = new CellAddress(output.Id, 0, 2);
+        Assert.True(index.AffectedBy([new(input.Id, 1, 1)]).SetEquals([new(input.Id, 1, 1), first, downstream]));
+        Assert.True(index.AffectedBy([new(input.Id, 2, 1)]).SetEquals([first, downstream]));
+        Assert.True(index.AffectedBy([new(input.Id, 0, 0)]).SetEquals([first, downstream]));
+        Assert.True(index.AffectedBy([new(input.Id, 2, 2)]).SetEquals([new(output.Id, 0, 1)]));
+        Assert.Empty(index.AffectedBy([new(input.Id, 3, 1)]));
+        Assert.Equal(CellValue.FromNumber(24), C(Calculate(book), output, 0, 2).Value);
+    }
+
+    [Fact]
     public void LegacyBareColumnSpellingRemainsAvailableAndNamesTakePriority()
     {
         var sheet = Sheet("S", (0, 0, N(2)), (2, 0, N(4)), (0, 1, F("=SUM(A)")), (1, 1, F("=SUM(A:A)")));
