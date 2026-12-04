@@ -79,6 +79,7 @@ public sealed partial class DocumentSession
             for (var i = 0; i < sheets.Length; i++)
             {
                 var sheet = sheets[i];
+                if (!sheet.HasFormulas && !sheet.HasSpills) continue;
                 var basis = previous?.Stored.Sheets.FirstOrDefault(s => s.Id == sheet.Id);
                 if (basis is null || ReferenceEquals(sheet.Cells, basis.Cells))
                 {
@@ -135,7 +136,7 @@ public sealed partial class DocumentSession
                 // A sparse change also copies paths in the immutable tree.
                 if (changedFormulas > 0)
                     added.Bytes += 64L * changedFormulas * (int)Math.Ceiling(Math.Log2((double)sheet.Cells.Count / changedFormulas));
-                sheets[i] = sheet.WithCells(builder.ToImmutable());
+                sheets[i] = sheet.WithScalarCaches(builder.ToImmutable());
                 changed = true;
             }
             var metadata = versions.Count * 128L;

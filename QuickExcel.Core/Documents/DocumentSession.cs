@@ -433,12 +433,15 @@ public sealed partial class DocumentSession : IDisposable
         PublishNotifications();
     }
 
-    public CalculationRequest BeginCalculation()
+    public CalculationRequest BeginCalculation() => BeginCalculation(background: false);
+
+    internal CalculationRequest BeginCalculation(bool background)
     {
         RequireWritable();
         lock (_gate)
         {
             ThrowIfClosed();
+            if (background && _scriptsEnabled) throw new InvalidOperationException("Script calculations require foreground execution.");
             AdvanceCalculationGeneration();
             _activeCalculation = new CancellationTokenSource();
             return new(new(SessionId, _snapshot.Revision, _calculationGeneration, _scriptGeneration), _snapshot, _scriptsEnabled)
@@ -547,8 +550,10 @@ public sealed partial class DocumentSession : IDisposable
     {
         var anyChanged = false;
         var scalars = new ScalarCalculations();
+        var invalidated = new Dictionary<CellCalculation, CellCalculation>();
         var sheets = snapshot.Sheets.Select(sheet =>
         {
+            if (!sheet.HasFormulas && !sheet.HasSpills) return sheet;
             var cells = sheet.Cells.ToBuilder();
             var changed = false;
             foreach (var (position, cell) in sheet.Cells)
@@ -561,6 +566,12 @@ public sealed partial class DocumentSession : IDisposable
                     changed = true; continue;
                 }
                 var old = cell.Calculation;
+                if (history is null && old is not null && invalidated.TryGetValue(old, out var shared))
+                {
+                    cells[position] = new(cell.Content, shared, cell.SpillOwner);
+                    changed = true;
+                    continue;
+                }
                 var state = old?.State == CalculationState.Blocked ? CalculationState.Blocked
                     : old?.Value is null ? CalculationState.Dirty : CalculationState.Stale;
                 var stamp = history?.Version(sheet.Id, cell);
@@ -569,11 +580,12 @@ public sealed partial class DocumentSession : IDisposable
                     new(old?.Value, state, old?.InputRevision ?? snapshot.Revision,
                         old?.CalculationGeneration ?? 0, old?.ScriptGeneration ?? 0, old?.Diagnostics, old?.Array, old?.BlockedSpill));
                 if (ReferenceEquals(invalid, old)) continue;
+                if (history is null && old is not null && invalidated.Count < 256) invalidated.Add(old, invalid);
                 cells[position] = new(cell.Content, invalid, cell.SpillOwner);
                 changed = true;
             }
             anyChanged |= changed;
-            return changed ? sheet.WithCells(cells.ToImmutable()) : sheet;
+            return !changed ? sheet : sheet.HasSpills ? sheet.WithCells(cells.ToImmutable()) : sheet.WithScalarCaches(cells.ToImmutable());
         }).ToArray();
         return anyChanged ? snapshot.WithSheets(sheets) : snapshot;
     }

@@ -44,7 +44,7 @@ public sealed partial class MainWindow
     }
     private async Task<bool> ExecuteAsync(DocumentCommand command, long? revision = null)
     {
-        if (Document.IsReadOnly) { _status.Text = UiText.Get(DocumentSession.ReadOnlyMessage); return false; }
+        if (Document.IsReadOnly) { ReportError(UiText.Get(DocumentSession.ReadOnlyMessage)); return false; }
         if (!await CommitEditorsAsync()) return false;
         var expected = revision ?? Document.Snapshot.Revision;
         try { await _workspace.Editor.ExecuteAsync(command, ConfirmValidationAsync, expected); }

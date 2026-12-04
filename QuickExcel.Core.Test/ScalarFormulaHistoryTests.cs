@@ -6,6 +6,44 @@ namespace QuickExcel.Core.Test;
 
 public sealed class ScalarFormulaHistoryTests
 {
+    [Fact]
+    public async Task BackgroundRoundCannotPublishOverANewerEdit()
+    {
+        var sheet = Sheet("Data", (0, 0, N(1)), (0, 1, F("=A1*2")));
+        var calculator = new PausedCalculator();
+        using var document = new WorkbookDocument(Book(sheet), new(new QuickExcel.Storage.TypedWorkbookStorage(), calculator));
+        var pending = document.CalculateInBackgroundAsync();
+        try { document.SetCell(0, 0, 0, "2"); }
+        finally { calculator.Resume.SetResult(); }
+        Assert.False(await pending);
+        Assert.True(await document.CalculateInBackgroundAsync());
+        Assert.Equal(CellValue.FromNumber(4), document.Snapshot.Sheets[0].GetCell(0, 1)!.Value);
+    }
+
+    private sealed class PausedCalculator : IWorkbookCalculator
+    {
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly WorkbookCalculator _calculator = new(new NoScripts());
+        public CalculationResult Calculate(CalculationRequest request, CancellationToken cancellationToken)
+        {
+            Resume.Task.GetAwaiter().GetResult();
+            return _calculator.Calculate(request, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public void MultipleEditsBetweenRoundsDoNotLoseEarlierChanges()
+    {
+        var sheet = Sheet("S", (0, 0, N(1)), (0, 1, N(2)), (0, 2, F("=A1")), (0, 3, F("=B1+C1")));
+        using var session = new DocumentSession(Book(sheet));
+        var calculator = new WorkbookCalculator(new NoScripts());
+        Calculate(session, calculator);
+        session.Execute(Input(session, N(3).Content));
+        session.Execute(Input(session, N(4).Content, 1));
+        Calculate(session, calculator);
+        Assert.Equal(CellValue.FromNumber(7), session.Snapshot.Sheets[0].GetCell(0, 3)!.Value);
+    }
+
     private static DocumentSession Session()
     {
         var input = Sheet("Data", (0, 0, N(1)));

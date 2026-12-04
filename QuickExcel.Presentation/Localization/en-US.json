@@ -2680,6 +2680,8 @@
   "所有工作表均被跳过，请修改名称或冲突策略。": "All worksheets were skipped. Change the names or conflict policy.",
   "数据已导入，请保存工作簿。": "Data imported. Save the workbook to keep it.",
   "导入 Excel 工作簿": "Import Excel workbook",
+  "正在打开工作簿…": "Opening workbook…",
+  "关闭错误提示": "Dismiss error",
   "正在读取工作簿…": "Reading workbook…",
   "完整工作簿副本": "Complete workbook copy",
   "打开为未绑定保存路径的完整副本。保留公式、格式与受支持对象，以及原文件的只读 / 兼容性限制。": "Open a complete copy with no assigned save path. Preserve formulas, formatting, supported objects and the source read-only / compatibility restrictions.",

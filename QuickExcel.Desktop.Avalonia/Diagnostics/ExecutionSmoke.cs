@@ -34,6 +34,33 @@ public sealed partial class MainWindow
             var footer = (DockPanel)_status.Parent!; var footerHeight = footer.Bounds.Height;
             Check(!footer.Children.OfType<Button>().Any(), "The status bar contains no stop button");
 
+            using (_execution.BeginOpening(Path.Combine(directory, "large.xlsx")))
+            {
+                Check(!_execution.IsOverlayVisible && !_execution.Children[0].IsHitTestVisible, "Opening guards input before showing feedback");
+                await Visible();
+                Check(_execution.FileName.IsVisible && _execution.FileName.Text == "large.xlsx" && !_execution.Cancel.IsVisible,
+                    "Opening shows the file without offering cancellation");
+            }
+            Restored();
+            var message = string.Join("\n", Enumerable.Repeat("Detailed error", 80));
+            Error(new IOException(message)); await Layout();
+            Check(_errorBanner.IsVisible && _errorBanner.Bounds.Height is > 0 and < 130 && _errorBanner.Message == message,
+                "Long errors retain all lines in a bounded banner");
+            _errorBanner.Dismiss.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(!_errorBanner.IsVisible && _status.Text == message, "Dismissing an error preserves the status text");
+            var file = Path.Combine(directory, "feedback.csv");
+            await File.WriteAllLinesAsync(file, Enumerable.Repeat("A,B,C,D", 50_000));
+            Error(new IOException(message));
+            var opening = OpenPathAsync(file);
+            while (!opening.IsCompleted && !_execution.IsOverlayVisible) await Task.Delay(10);
+            if (_execution.IsOverlayVisible)
+                Check(_execution.FileName.Text == Path.GetFileName(file), "Large CSV displays its name while reading");
+            await opening;
+            Check(Document.GetCellInput(0, 49_999, 3) == "D", "Large CSV loads through the last row");
+            Check(!_errorBanner.IsVisible && _book.IsVisible, "Opening a workbook clears the previous error");
+            Restored();
+            _workspace.New(); ShowBook(); await Layout();
+
             var fastVisible = false;
             for (var i = 0; i < 5; i++)
                 await ScriptWorkAsync(async _ =>
@@ -56,6 +83,24 @@ public sealed partial class MainWindow
             Check(enabledDuringCalculation && Document.GetCellValue(0, 0, 0) == "3", "Real recalculation preserves enabled styles and publishes the calculated value");
             Restored();
 
+            Check(await CommitCellAsync(0, new(0, 0), "=B1+1"), "Commit an automatic formula");
+            _automaticCalculation = CalculateInBackgroundAsync();
+            Check(!_execution.IsRunning && !_workspace.IsBusy && await CommitCellAsync(0, new(0, 1), "8"),
+                "Automatic recalculation leaves the next cell editable");
+            await _automaticCalculation;
+            for (var i = 0; i < 200 && _calculationPending; i++)
+            {
+                await Task.Delay(10);
+                if (_execution.IsRunning || _workspace.IsBusy) throw new InvalidOperationException("Automatic calculation blocked input");
+            }
+            Check(!_calculationPending && Document.GetCellValue(0, 0, 0) == "9",
+                "Automatic recalculation publishes the latest edit without an overlay");
+            Check(await CommitCellAsync(0, new(0, 1), "10"), "Edit before saving");
+            _automaticCalculation = CalculateInBackgroundAsync();
+            Check(await FlushEditsAsync() && !_calculationPending && Document.GetCellValue(0, 0, 0) == "11",
+                "The pre-save flush waits for the latest background result");
+            Restored();
+
             var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var running = ScriptWorkAsync(token => gate.Task.WaitAsync(token));
             try
@@ -64,9 +109,12 @@ public sealed partial class MainWindow
                 var duplicates = 0; await PerformAsync(() => { duplicates++; return Task.CompletedTask; });
                 Check(duplicates == 0 && !await CommitCellAsync(0, new(0, 0), "99"), "The delay does not admit duplicate commands or concurrent cell commits");
                 await Visible();
-                Check(_execution.Elapsed.Text!.EndsWith(" ms") && _execution.Cancel.IsEffectivelyEnabled, "The overlay shows elapsed milliseconds and an enabled cancel button");
-                var elapsed = _execution.Elapsed.Text; await Task.Delay(80);
-                Check(_execution.Elapsed.Text != elapsed, "The elapsed timer continues updating during execution");
+                Check(_execution.Cancel.IsVisible && _execution.Cancel.IsEffectivelyEnabled, "The overlay offers cancellation");
+                var panel = (StackPanel)_execution.FileName.Parent!;
+                Check(panel.Children.OfType<TextBlock>().Count() == 2, "The overlay has only title and file name labels");
+                var rotation = panel.Children.Select(child => child.RenderTransform).OfType<global::Avalonia.Media.RotateTransform>().Single();
+                var angle = rotation.Angle; await Task.Delay(80);
+                Check(rotation.Angle != angle, "The spinner continues rotating during execution");
                 Check(Math.Abs(footer.Bounds.Height - footerHeight) < .1, "Long execution does not resize the status bar");
                 using var bitmap = new RenderTargetBitmap(new PixelSize((int)Math.Ceiling(Bounds.Width), (int)Math.Ceiling(Bounds.Height)), new Vector(96, 96));
                 bitmap.Render(this); bitmap.Save(Path.Combine(directory, "execution-overlay.png"), PngBitmapEncoderOptions.Default);

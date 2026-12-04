@@ -57,7 +57,7 @@ public sealed partial class DocumentSession
                     !allocation.TryReserve(new(address, array), out _))
                     throw new InvalidOperationException(MessageText.Get("数组结果未通过溢出区域校验，整轮结果未提交。"));
             }
-        foreach (var sheet in sheets)
+        foreach (var sheet in sheets.Where(s => s.HasSpills))
         foreach (var (position, cell) in sheet.Cells)
             if (cell.SpillOwner is { } owner && result.Cells.TryGetValue(owner, out var ownerResult))
             {
@@ -72,10 +72,11 @@ public sealed partial class DocumentSession
                 if (after is null) builder.Remove(position); else builder[position] = after;
                 changes.Add(new(new(sheet.Id, position.Row, position.Column), cell, after));
             }
+        var byId = sheets.ToDictionary(s => s.Id);
         foreach (var (address, calculation) in result.Cells)
         {
             WorkbookLimits.ValidatePosition(address.Row, address.Column);
-            var sheet = snapshot.GetSheet(address.SheetId);
+            var sheet = byId[address.SheetId];
             var before = sheet.GetCell(address.Row, address.Column);
             if (before?.Content.Kind != CellContentKind.Formula)
                 throw new InvalidOperationException(MessageText.Get("计算结果只能提交到本轮快照的公式单元格。"));
@@ -112,7 +113,10 @@ public sealed partial class DocumentSession
             }
         }
         for (var index = 0; index < sheets.Length; index++)
-            if (builders.TryGetValue(sheets[index].Id, out var builder)) sheets[index] = sheets[index].WithCells(builder.ToImmutable());
+            if (builders.TryGetValue(sheets[index].Id, out var builder))
+                sheets[index] = allocation is null && !sheets[index].HasSpills
+                    ? sheets[index].WithScalarCaches(builder.ToImmutable())
+                    : sheets[index].WithCells(builder.ToImmutable());
         cellChanges = changes.ToImmutable();
         return PivotSafety.MarkSourceChanges(snapshot, snapshot.WithSheets(sheets));
     }

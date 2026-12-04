@@ -68,7 +68,8 @@ public sealed partial class MainWindow
                     {
                         await window.PerformAsync(window.OpenAsync);
                         check(ReferenceEquals(original, window.Document) && !window._workspace.IsBusy && !window._working &&
-                            window._workspace.FilePath is null && !string.IsNullOrEmpty(window._status.Text),
+                            window._workspace.FilePath is null && !string.IsNullOrEmpty(window._status.Text) &&
+                            !window._execution.IsRunning && window._errorBanner.IsVisible && window._errorBanner.Message == window._status.Text,
                             $"{scenario}: occupied file reports an error and preserves the current document");
                         if (scenario == "unsaved")
                         {

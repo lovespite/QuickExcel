@@ -116,7 +116,7 @@ public sealed partial class MainWindow
             _workspace.Editor.Execute(new UpdateScriptSignatureCommand(modules, signature)); DisableScripts(); Synchronize(); _status.Text = UiText.Get("已编译并签署全部脚本，请保存工作簿以写入编译缓存。");
             try { await Task.Run(() => SigningPreferences.Save(file.Path, secret, rememberFile, rememberPassword)); }
             catch (Exception ex) when (ex is IOException or CryptographicException)
-            { _status.Text += UiText.Get(" 未能保存本机签名记忆：") + ex.Message; }
+            { ReportError(_status.Text + UiText.Get(" 未能保存本机签名记忆：") + ex.Message); }
         }
         catch (QuickExcel.Runtime.ScriptCompilationException ex)
         {

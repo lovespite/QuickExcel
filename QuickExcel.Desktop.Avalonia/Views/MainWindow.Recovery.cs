@@ -61,7 +61,7 @@ public sealed partial class MainWindow
             }
             catch (Exception ex)
             {
-                _recoveryStatus.Text = UiText.Get("恢复草稿写入失败：") + ex.Message;
+                _errorBanner.Show(_recoveryStatus.Text = UiText.Get("恢复草稿写入失败：") + ex.Message);
                 ToolTip.SetTip(_recoveryStatus, _recoveryStatus.Text + "\n" + (_lastRecovery?.CapturedUtc.ToLocalTime().ToString("O") ?? UiText.Get("尚无完整恢复副本")));
                 break;
             }
@@ -78,14 +78,14 @@ public sealed partial class MainWindow
             if (_recoveredFrom is { } source) { await Task.Run(() => _recoveryStore.Discard(source)); _recoveredFrom = null; }
             _recoverySession = Guid.Empty; _recoveryRevision = -1; _lastRecovery = null; _recoveryStatus.Text = "";
         }
-        catch (Exception ex) { _recoveryStatus.Text = UiText.Get("旧恢复副本清理失败：") + ex.Message; }
+        catch (Exception ex) { _errorBanner.Show(_recoveryStatus.Text = UiText.Get("旧恢复副本清理失败：") + ex.Message); }
         finally { _recoveryStopping = false; if (_recoveryEnabled && !_windowClosed) _recoveryTimer.Start(); }
     }
     private async Task ShowRecoveryAsync(bool startup)
     {
         RecoveryScan scan;
         try { scan = await Task.Run(_recoveryStore.Scan); }
-        catch (Exception ex) { _recoveryStatus.Text = UiText.Get("恢复列表读取失败：") + ex.Message; return; }
+        catch (Exception ex) { _errorBanner.Show(_recoveryStatus.Text = UiText.Get("恢复列表读取失败：") + ex.Message); return; }
         if (scan.Items.Count == 0)
         {
             if (!startup) await new FieldsDialog(UiText.Get("自动恢复草稿")).Note(UiText.Get("没有可恢复的离线草稿。其他运行实例的草稿不会显示。") + "\n" + string.Join("\n", scan.Notices)).ShowAsync(this);
@@ -100,7 +100,9 @@ public sealed partial class MainWindow
         if (!await dialog.ShowAsync(this)) return;
         var candidate = scan.Items[dialog.Index("item")];
         if (dialog.Boolean("remove")) { await Task.Run(() => _recoveryStore.Discard(candidate)); return; }
-        var snapshot = await Task.Run(() => _recoveryStore.Recover(candidate));
+        QuickExcel.Domain.WorkbookSnapshot snapshot;
+        using (_execution.BeginOpening(candidate.Metadata.SourcePath))
+            snapshot = await Task.Run(() => _recoveryStore.Recover(candidate));
         if (!await ConfirmDiscardAsync()) return;
         _workspace.Recover(snapshot); _recoveredFrom = candidate; ShowBook();
         _status.Text = UiText.Get("已恢复为未保存的新文档；请另存。脚本未授权。");
@@ -111,8 +113,8 @@ public sealed partial class MainWindow
                 var current = await Task.Run(() => FileVersions.Read(path));
                 if (current.Sha256 != candidate.Metadata.SourceSha256) _status.Text += UiText.Get(" 原文件已改变或不存在，请核对恢复内容。");
             }
-            catch (IOException) { _status.Text += UiText.Get(" 无法核对原文件版本，请另存后核对。"); }
-            catch (UnauthorizedAccessException) { _status.Text += UiText.Get(" 无法核对原文件版本，请另存后核对。"); }
+            catch (IOException) { ReportError(_status.Text + UiText.Get(" 无法核对原文件版本，请另存后核对。")); }
+            catch (UnauthorizedAccessException) { ReportError(_status.Text + UiText.Get(" 无法核对原文件版本，请另存后核对。")); }
         }
         await CaptureRecoveryAsync();
     }

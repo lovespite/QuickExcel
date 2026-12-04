@@ -71,7 +71,10 @@ public sealed class SetCellsCommand : DocumentCommand
         }
         if (changes.Count == 0) return new(snapshot, [], false);
         for (var index = 0; index < sheets.Length; index++)
-            if (builders.TryGetValue(sheets[index].Id, out var builder)) sheets[index] = sheets[index].WithCells(builder.ToImmutable());
+            if (builders.TryGetValue(sheets[index].Id, out var builder))
+                sheets[index] = changes.Count == 1
+                    ? sheets[index].WithSingleEdit(builder.ToImmutable(), new(changes[0].Address.Row, changes[0].Address.Column))
+                    : sheets[index].WithCells(builder.ToImmutable());
         var activated = sheets.SelectMany(s => s.Data.Tables.Where(t => t.InsertRow && changes.Any(p => p.Address.SheetId == s.Id && t.Range.Contains(p.Address.Row, p.Address.Column) &&
             p.Address.Row >= t.Range.Top + (t.HeaderRow ? 1 : 0) && p.After is { } cell && (cell.Content.Kind == CellContentKind.Formula || cell.Value.Kind != CellValueKind.Blank))).Select(t => (Sheet: s.Id, Table: t))).ToArray();
         if (activated.Length > 0)

@@ -35,7 +35,7 @@ public sealed class CellCalculation
         InputRevision = inputRevision;
         CalculationGeneration = calculationGeneration;
         ScriptGeneration = scriptGeneration;
-        Diagnostics = System.Array.AsReadOnly(messages);
+        Diagnostics = messages.Length == 0 ? ReadOnlyCollection<string>.Empty : System.Array.AsReadOnly(messages);
         Array = array;
         BlockedSpill = blockedSpill;
     }

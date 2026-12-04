@@ -104,7 +104,7 @@ public sealed partial class MainWindow
             notices.Add(UiText.Get("已自动改为只贴值，保留目标格式、附件和规则。"));
         }
         catch (NotSupportedException ex) when (plan.Mode == CellPasteMode.Formats)
-        { _status.Text = UiText.Get("没有可应用的格式，目标内容保持不变。 ") + ex.Message; return; }
+        { ReportError(UiText.Get("没有可应用的格式，目标内容保持不变。 ") + ex.Message); return; }
         _grid.SelectRange(new(target.Top, target.Left, target.Top + rows - 1, target.Left + columns - 1), new(target.Top, target.Left));
         await CalculatePendingAsync();
         _status.Text = (Document.Snapshot.Revision == revision ? UiText.Get("没有可应用的更改，目标保持不变。 ") : UiText.Get("已粘贴，可一次撤销。 ")) + string.Join(" ", notices);

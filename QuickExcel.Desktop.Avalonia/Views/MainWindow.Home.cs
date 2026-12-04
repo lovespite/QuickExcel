@@ -46,7 +46,7 @@ public sealed partial class MainWindow
                 _recentFiles.SetPinned(entry.Path, !entry.IsPinned);
                 var error = _recentFiles.Error;
                 RefreshRecentFiles();
-                if (error is not null) _status.Text = error;
+                if (error is not null) ReportError(error);
                 return Task.CompletedTask;
             });
         };
@@ -80,7 +80,8 @@ public sealed partial class MainWindow
             _recentFiles.Remove(path);
             var error = _recentFiles.Error;
             RefreshRecentFiles();
-            _status.Text = error ?? UiText.Get("已移除历史记录。");
+            if (error is not null) ReportError(error);
+            else _status.Text = UiText.Get("已移除历史记录。");
         }
         return true;
     }

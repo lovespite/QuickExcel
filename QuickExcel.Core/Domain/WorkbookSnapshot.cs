@@ -165,6 +165,9 @@ public sealed class WorksheetSnapshot
         {
             WorkbookLimits.ValidatePosition(position.Row, position.Column);
             ArgumentNullException.ThrowIfNull(cell);
+            MaxCellStyleId = Math.Max(MaxCellStyleId, cell.Content.StyleId);
+            HasFormulas |= cell.Content.Kind == CellContentKind.Formula;
+            HasSpills |= cell.SpillOwner is not null;
             UsedRowCount = Math.Max(UsedRowCount, position.Row + 1);
             UsedColumnCount = Math.Max(UsedColumnCount, position.Column + 1);
         }
@@ -239,7 +242,51 @@ public sealed class WorksheetSnapshot
 
     public SheetId Id { get; }
     public string Name { get; }
-    public ImmutableDictionary<CellPosition, CellSnapshot> Cells { get; }
+    public ImmutableDictionary<CellPosition, CellSnapshot> Cells { get; private set; }
+    internal int MaxCellStyleId { get; }
+    internal bool HasFormulas { get; }
+    internal bool HasSpills { get; }
+
+    // Calculation-only copies retain input identity. A single edit also records
+    // its predecessor's identity, without retaining an old snapshot or map.
+    private object _inputs = new();
+    private object? _previousInputs;
+    private CellPosition _editedPosition;
+    public bool TryGetSingleInputChange(WorksheetSnapshot previous, out CellPosition? position)
+    {
+        position = null;
+        if (ReferenceEquals(_inputs, previous._inputs)) return true;
+        if (!ReferenceEquals(_previousInputs, previous._inputs)) return false;
+        position = _editedPosition;
+        return true;
+    }
+
+    internal WorksheetSnapshot WithSingleEdit(ImmutableDictionary<CellPosition, CellSnapshot> cells, CellPosition position)
+    {
+        WorksheetSnapshot copy;
+        // Replacing a value of the same kind and style cannot change the
+        // validated bounds, style maximum or formula/spill presence.
+        if (Cells.TryGetValue(position, out var before) && cells.TryGetValue(position, out var after) &&
+            before.Content.Kind == after.Content.Kind && before.Content.StyleId == after.Content.StyleId &&
+            before.SpillOwner == after.SpillOwner)
+        {
+            copy = (WorksheetSnapshot)MemberwiseClone();
+            copy.Cells = cells;
+            copy._inputs = new();
+        }
+        else copy = WithCells(cells);
+        copy._previousInputs = _inputs;
+        copy._editedPosition = position;
+        return copy;
+    }
+
+    // Only for replacing caches at existing positions with identical content.
+    internal WorksheetSnapshot WithScalarCaches(ImmutableDictionary<CellPosition, CellSnapshot> cells)
+    {
+        var copy = (WorksheetSnapshot)MemberwiseClone();
+        copy.Cells = cells;
+        return copy;
+    }
     public ImmutableDictionary<int, RowMetadata> Rows { get; }
     public ImmutableDictionary<int, ColumnMetadata> Columns { get; }
     public ImmutableArray<string> MergedCells { get; }
@@ -347,7 +394,7 @@ public sealed class WorkbookSnapshot
         }
         foreach (var sheet in Sheets)
         {
-            if (sheet.Cells.Values.Any(cell => cell.Content.StyleId >= Styles.Length) ||
+            if (sheet.MaxCellStyleId >= Styles.Length ||
                 sheet.Rows.Values.Any(row => row.StyleId >= Styles.Length) ||
                 sheet.Columns.Values.Any(column => column.StyleId >= Styles.Length) || sheet.Data.ExcelColumnBands.Any(b => b.Format.StyleId >= Styles.Length))
                 throw new ArgumentException("A style reference is outside the workbook style table.", nameof(styles));

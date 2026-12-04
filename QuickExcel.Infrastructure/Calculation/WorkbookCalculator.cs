@@ -15,7 +15,8 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
     private readonly IScriptRuntimeFactory _factory = runtimeFactory ?? throw new ArgumentNullException(nameof(runtimeFactory));
     private readonly object _gate = new();
     private Cache? _cache;
-    private sealed record Cache(CalculationRequest Request, CalculationResult Result, WorkbookDependencyIndex? Plan);
+    private sealed record Cache(CalculationRequest Request, CalculationResult Result, WorkbookDependencyIndex? Plan,
+        List<CellAddress>? EvaluationOrder);
 
     public CalculationResult Calculate(CalculationRequest request, CancellationToken cancellationToken = default)
     {
@@ -75,9 +76,9 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
         var index = plan ?? new WorkbookDependencyIndex(request.Snapshot, Check, includePortability: false);
         if (plan is null && index.Nodes.Values.Any(n => n.Cell.Content.DynamicArray || DynamicArrayFunctions.UsesArrays(n.Expression)))
             return ArrayCalculationRound.Calculate(request with { CancellationToken = cancellationToken }, _factory, Check, timer);
-        var reusable = sameContext && !request.ForceFull && !index.Nodes.Values.Any(n => n.Script);
+        var reusable = sameContext && !request.ForceFull && (plan is not null || !index.Nodes.Values.Any(n => n.Script));
         var affected = reusable ? index.AffectedBy(edits, Check) : null;
-        if (reusable) affected!.UnionWith(index.Closure(index.Nodes.Where(p => p.Value.Volatile).Select(p => p.Key), Check));
+        if (reusable && plan is null) affected!.UnionWith(index.Closure(index.Nodes.Where(p => p.Value.Volatile).Select(p => p.Key), Check));
         var cells = new Dictionary<CellAddress, CellCalculation>(index.Nodes.Count);
         var diagnostics = new List<string>();
         var evaluated = 0; var reused = 0;
@@ -113,13 +114,18 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
         var unavailable = index.Nodes.Where(p => p.Value.VisibilityBlocked || p.Value.Script && FormulaSyntax.Walk(p.Value.Expression).OfType<FunctionNode>().Any(f =>
             !StandardFunctions.Signatures.ContainsKey(f.Name) && (!functions.ContainsKey(f.Name) || f.Name.StartsWith("_xlfn.", StringComparison.OrdinalIgnoreCase) || f.Name.StartsWith("_xlws.", StringComparison.OrdinalIgnoreCase))))
             .Select(p => p.Key);
-        var blockedByUnavailable = index.Closure(unavailable, Check);
-        var pending = index.Nodes.ToDictionary(p => p.Key, p => p.Value.Dependencies.Count(d => !index.CycleMembers.Contains(d)));
+        var blockedByUnavailable = plan is not null ? new HashSet<CellAddress>() : index.Closure(unavailable, Check);
+        // A reusable bound graph has the same edges and priority order, including
+        // on F9. Replay its schedule without recounting or releasing every edge.
+        var order = plan is not null ? prior!.EvaluationOrder : null;
+        var recordOrder = order is null && index.CanReusePlan && !request.ScriptsEnabled && !request.IsProvisional
+            ? new List<CellAddress>(index.Nodes.Count) : null;
+        var pending = order is null ? index.Nodes.ToDictionary(p => p.Key, p => p.Value.Dependencies.Count(d => !index.CycleMembers.Contains(d))) : null;
         var ready = new PriorityQueue<CellAddress, int>();
         foreach (var address in index.CycleMembers)
             if (blockedByUnavailable.Contains(address)) Store(address, index.Nodes[address].Cell.Calculation?.Value, CalculationState.Blocked, ["包含不可用函数，不能据部分依赖图确认计算语义；保留旧缓存。"]);
             else Store(address, CellValue.FromError(CellErrorCode.Cycle), CalculationState.Error, ["循环引用：此单元格属于循环强连通分量。"]);
-        foreach (var (address, node) in index.Nodes)
+        if (pending is not null) foreach (var (address, node) in index.Nodes)
             if (pending[address] == 0 && !index.CycleMembers.Contains(address)) ready.Enqueue(address, node.Order);
         IScriptInvocationBatch? batch = null;
         var queued = new List<(CellAddress Address, TypedEvaluator.PreparedScriptCall Call)>();
@@ -158,9 +164,12 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
             }
             batch = null; queued.Clear(); queuedAddresses.Clear();
         }
-        while (ready.TryDequeue(out var address, out _))
+        var next = 0;
+        while (order is not null ? next < order.Count : ready.Count > 0)
         {
             Check();
+            var address = order is not null ? order[next++] : ready.Dequeue();
+            recordOrder?.Add(address);
             var node = index.Nodes[address];
             var canBatch = runtime is IScriptBatchRuntime && evaluator.CanBatch(node.Expression);
             // Release graph edges in exactly the original priority order, but flush before a
@@ -226,6 +235,7 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
                 Store(address, value, blocked ? CalculationState.Blocked : value?.Kind == CellValueKind.Error ? CalculationState.Error : CalculationState.Fresh, notes);
             }
         ReleaseDependents:
+            if (pending is null) continue;
             foreach (var dependent in node.Dependents)
                 if (--pending[dependent] == 0 && !index.CycleMembers.Contains(dependent)) ready.Enqueue(dependent, index.Nodes[dependent].Order);
         }
@@ -240,7 +250,7 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
         if (!request.IsProvisional) lock (_gate)
             if (_cache is null || _cache.Request.Stamp.SessionId != request.Stamp.SessionId
                 || _cache.Request.Stamp.CalculationGeneration <= request.Stamp.CalculationGeneration)
-                _cache = new(request, result, !request.ScriptsEnabled && index.CanReusePlan ? index : null);
+                _cache = new(request, result, !request.ScriptsEnabled && index.CanReusePlan ? index : null, order ?? recordOrder);
         return result;
     }
 
@@ -250,6 +260,18 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
         {
             var old = before.GetSheet(sheet.Id);
             if (ReferenceEquals(sheet.Cells, old.Cells)) continue;
+            if (sheet.TryGetSingleInputChange(old, out var edit))
+            {
+                if (edit is { } p)
+                {
+                    var beforeContent = old.GetCell(p.Row, p.Column)?.Content;
+                    var afterContent = sheet.GetCell(p.Row, p.Column)?.Content;
+                    if (beforeContent != afterContent)
+                        yield return (new(sheet.Id, p.Row, p.Column),
+                            beforeContent?.Kind == CellContentKind.Formula || afterContent?.Kind == CellContentKind.Formula);
+                }
+                continue;
+            }
             // Commits replace calculation stamps but keep positions. Walk both maps
             // together, checking the keys before using the corresponding old value.
             using var previous = old.Cells.GetEnumerator();

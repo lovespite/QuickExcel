@@ -205,22 +205,32 @@ public sealed class WorkbookDocument : IDisposable
     public void DisableScripts() => Session.SetScriptsEnabled(false);
     public void Calculate() => Calculate(CancellationToken.None);
     public bool Calculate(CancellationToken cancellationToken) => Calculate(cancellationToken, forceFull: false);
-    public bool Calculate(CancellationToken cancellationToken, bool forceFull)
+    public bool Calculate(CancellationToken cancellationToken, bool forceFull) =>
+        Calculate(Session.BeginCalculation() with { ForceFull = forceFull }, cancellationToken);
+
+    // Capture the generation before yielding. A queued task must never supersede
+    // a later edit or explicit calculation, or pick up newly authorized scripts.
+    public Task<bool> CalculateInBackgroundAsync()
     {
-        var request = Session.BeginCalculation() with { ForceFull = forceFull };
+        var request = Session.BeginCalculation(background: true);
+        return Task.Run(() => Calculate(request, CancellationToken.None));
+    }
+
+    private bool Calculate(CalculationRequest request, CancellationToken cancellationToken)
+    {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, request.CancellationToken);
         try
         {
             var result = _services.Calculator.Calculate(request, lifetime.Token);
             cancellationToken.ThrowIfCancellationRequested();
             var committed = Session.TryCommitCalculation(result);
-            if (!committed) Session.InvalidateScriptRuntime(request.RuntimeLifetime);
+            if (!committed && request.ScriptsEnabled) Session.InvalidateScriptRuntime(request.RuntimeLifetime);
             return committed;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested &&
             (request.CancellationToken.IsCancellationRequested || request.RuntimeLifetime.IsCancellationRequested))
         {
-            Session.InvalidateScriptRuntime(request.RuntimeLifetime);
+            if (request.ScriptsEnabled) Session.InvalidateScriptRuntime(request.RuntimeLifetime);
             return false; // Superseded/closed session: preserve the existing stale-result contract.
         }
         catch (OperationCanceledException)

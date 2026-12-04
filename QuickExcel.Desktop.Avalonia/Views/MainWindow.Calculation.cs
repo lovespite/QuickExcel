@@ -11,6 +11,7 @@ public sealed partial class MainWindow
     private readonly DispatcherTimer _calculationTimer = new() { Interval = TimeSpan.FromMilliseconds(180) };
     private DocumentSession? _observedSession;
     private bool _calculationPending, _windowClosed;
+    private Task _automaticCalculation = Task.CompletedTask;
     private bool CanAutoCalculate => _settings.Value.Calculation != DesktopCalculationMode.Manual;
     private string? _calculationFailure;
     private CancellationTokenSource? _calculationCancellation, _statisticsCancellation;
@@ -20,8 +21,13 @@ public sealed partial class MainWindow
         _calculationTimer.Tick += async (_, _) =>
         {
             if (_working || _execution.IsRunning || _workspace.IsBusy || _scriptCancellation is not null || _closePending || _grid.IsEditing || _formulaDirty || _grid.IsComposing || _formula.IsComposing || _grid.IsSelectionDragging || _sheetPress is not null) return;
+            if (!_automaticCalculation.IsCompleted) return;
             _calculationTimer.Stop();
-            if (_calculationPending && !_windowClosed) await PerformAsync(CalculatePendingAsync);
+            if (!_calculationPending || _windowClosed || !CanAutoCalculate) return;
+            if (Document.ScriptsEnabled || (_tablesPending && _settings.Value.Calculation == DesktopCalculationMode.Automatic))
+                await PerformAsync(CalculatePendingAsync);
+            else
+                await (_automaticCalculation = CalculateInBackgroundAsync());
         };
         Closed += (_, _) =>
         {
@@ -39,6 +45,7 @@ public sealed partial class MainWindow
             _observedSession.UserFilePicker = null;
         }
         _observedSession = session;
+        _automaticCalculation = Task.CompletedTask;
         session.Changed += OnDocumentChanged;
         session.UserFilePicker = (request, begin, token) => SelectScriptFilesAsync(session, request, begin, token);
         _calculationTimer.Stop(); _calculationPending = false; _calculationFailure = null;
@@ -72,6 +79,36 @@ public sealed partial class MainWindow
         else _status.Text = UiText.Get("有待重算的公式，可按 F9 或在保存时计算。");
     }
     private Task CalculatePendingAsync() => CanAutoCalculate ? CalculatePendingCoreAsync(false) : Task.CompletedTask;
+    private async Task CalculateInBackgroundAsync()
+    {
+        var document = Document;
+        var revision = document.Snapshot.Revision;
+        bool Current() => !_windowClosed && ReferenceEquals(Document, document) && !document.Session.IsClosed;
+        var progress = UiText.Get("正在重新计算…");
+        _status.Text = progress;
+        try
+        {
+            var accepted = await document.CalculateInBackgroundAsync();
+            if (!Current()) return;
+            if (!accepted || document.Snapshot.Revision != revision || document.ScriptsEnabled)
+            {
+                ScheduleCalculation();
+                return;
+            }
+            _calculationPending = false;
+            _calculationFailure = null;
+            if (_status.Text == progress) _status.Text = UiText.Get("重算完成");
+            Synchronize();
+        }
+        catch (Exception ex)
+        {
+            if (!Current()) return;
+            if (document.Snapshot.Revision != revision) { ScheduleCalculation(); return; }
+            _calculationFailure = ex.Message;
+            ReportError(UiText.Get("计算未完成，保留输入及上次结果：") + ex.Message);
+        }
+    }
+
     private async Task CalculatePendingCoreAsync(bool forceFull)
     {
         if (Document.IsReadOnly) return;
@@ -82,11 +119,22 @@ public sealed partial class MainWindow
         _calculationCancellation = cancellation;
         try
         {
+            // Save, print and F9 must see the latest accepted generation.
+            await _automaticCalculation.WaitAsync(cancellation.Token);
+            if (!forceFull && !_calculationPending) return;
+            _calculationPending = true;
+            _calculationTimer.Stop();
             if (_settings.Value.Calculation != DesktopCalculationMode.Partial && (forceFull || _tablesPending))
                 await RefreshDataTableValuesAsync(cancellation.Token, automatic: !forceFull);
             if (await _workspace.CalculateAsync(cancellation.Token, forceFull)) { _calculationPending = false; _calculationFailure = null; _status.Text = UiText.Get("重算完成"); }
         }
-        catch (Exception ex) { _calculationFailure = ex.Message; _status.Text = UiText.Get("计算未完成，保留输入及上次结果：") + ex.Message; }
+        catch (Exception ex)
+        {
+            _calculationFailure = ex.Message;
+            var message = UiText.Get("计算未完成，保留输入及上次结果：") + ex.Message;
+            if (ex is OperationCanceledException) _status.Text = message;
+            else ReportError(message);
+        }
         finally { _calculationCancellation = null; QueueStatistics(); }
     }
     private async Task<bool> FlushEditsAsync()

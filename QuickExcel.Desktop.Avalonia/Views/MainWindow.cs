@@ -150,8 +150,8 @@ public sealed partial class MainWindow : Window
 #endif
             if (Program.InitialFile is { } path) await PerformAsync(() => OpenPathAsync(path));
             StartRecovery(); await PerformAsync(() => ShowRecoveryAsync(true));
-            if (Program.SettingsMigrationError is { } migrationError) _status.Text = migrationError;
-            if (Program.AssociationRepairError is { } associationError) _status.Text = associationError;
+            if (Program.SettingsMigrationError is { } migrationError) ReportError(migrationError);
+            if (Program.AssociationRepairError is { } associationError) ReportError(associationError);
         };
         Synchronize(); ShowHome();
     }
@@ -215,7 +215,9 @@ public sealed partial class MainWindow : Window
         UpdateScriptExecutionPolicy();
         DockPanel.SetDock(_noScriptsStatus, Dock.Right); footer.Children.Add(_noScriptsStatus);
         DockPanel.SetDock(_selectionStatistics, Dock.Right); footer.Children.Add(_selectionStatistics); DockPanel.SetDock(_pivotStatus,Dock.Right); footer.Children.Add(_pivotStatus); DockPanel.SetDock(_recoveryStatus, Dock.Right); footer.Children.Add(_recoveryStatus); footer.Children.Add(_status);
-        DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(_menu); root.Children.Add(footer); root.Children.Add(content);
+        DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(_menu);
+        DockPanel.SetDock(_errorBanner, Dock.Top); root.Children.Add(_errorBanner);
+        root.Children.Add(footer); root.Children.Add(content);
         Content = _execution = new ExecutionOverlay(this, root, () => _grid.IsComposing || _formula.IsComposing);
     }
     private LayoutGrid BuildWorksheetLayout()
@@ -326,6 +328,7 @@ public sealed partial class MainWindow : Window
         if (_filterContextCurrent?.Invoke() == false) CloseFilterPanel();
         if (_chartFilterContextCurrent?.Invoke() == false) CloseChartFilter();
         if (_lastPaste is not null && !IsPasteOptionsCurrent()) DismissPasteOptions();
+        if (_boundSession != Document.Session.SessionId) _errorBanner.Clear();
         ObserveDocument();
         BindScriptNetwork();
         RefreshScriptApiMigrationButton();
@@ -423,12 +426,22 @@ public sealed partial class MainWindow : Window
     private async Task<bool> CommitEditorsAsync(bool validateTypeScript = false) => !_workspace.IsBusy && !_execution.IsRunning && await _grid.CommitAsync() && await CommitFormulaAsync() && await CommitScriptsAsync(validateTypeScript);
     private bool TryEdit(Func<CommandResult> edit)
     {
-        if (Document.IsReadOnly) { _status.Text = UiText.Get(DocumentSession.ReadOnlyMessage); return false; }
+        if (Document.IsReadOnly) { ReportError(UiText.Get(DocumentSession.ReadOnlyMessage)); return false; }
         if (_workspace.IsBusy || _execution.IsRunning) return false;
         try { edit(); Synchronize(); _status.Text = UiText.Get("已修改"); return true; }
         catch (Exception ex) { Error(ex); return false; }
     }
-    private void Error(Exception ex) => _status.Text = ex.Message;
+    private readonly ErrorBanner _errorBanner = new();
+    private void ReportError(string message)
+    {
+        _status.Text = message;
+        _errorBanner.Show(message);
+    }
+    private void Error(Exception ex)
+    {
+        if (ex is OperationCanceledException) _status.Text = ex.Message;
+        else ReportError(ex.Message);
+    }
     private Task PerformAsync(Func<Task> action)
     {
         if (_working || _execution.IsRunning) return Task.CompletedTask;
@@ -470,7 +483,7 @@ public sealed partial class MainWindow : Window
     }
     private async Task OpenPathAsync(string path, bool readOnly = false)
     {
-        await _workspace.OpenAsync(new(path), readOnly); _recentFiles.Remember(path); ShowBook();
+        await LoadWorkbookAsync(new(path), readOnly); ShowBook(); _recentFiles.Remember(path);
         _status.Text = UiText.Get(Document.IsReadOnly ? "已以只读方式打开 " : "已打开 ") + Path.GetFileName(path);
         if (Path.GetExtension(path).Equals(".csv", StringComparison.OrdinalIgnoreCase))
             _status.Text = UiText.Get("已按文本导入 CSV。保存时将写入新的工作簿。");
@@ -482,12 +495,12 @@ public sealed partial class MainWindow : Window
                 var trust = await Task.Run(() => ScriptTrust.Verify(modules));
                 if (ReferenceEquals(modules, Document.Snapshot.ScriptModules) && trust.CanAutoEnable)
                 {
-                    if (!modules.CanExecute) _status.Text = UiText.Get(ScriptModuleSet.MigrationMessage);
+                    if (!modules.CanExecute) ReportError(UiText.Get(ScriptModuleSet.MigrationMessage));
                     else if (trust.ExecutionPolicyAccepted) await EnableVerifiedScriptsAsync();
                     else _status.Text = UiText.Get("脚本签名有效；尚未确认当前引擎策略，请在脚本页显式应用一次。");
                 }
             }
-            catch (QuickExcel.Security.UserProtectionUnavailableException ex) { _status.Text = UiText.Get("文件已打开；无法读取持久信任，脚本保持停用：") + ex.Message; }
+            catch (QuickExcel.Security.UserProtectionUnavailableException ex) { ReportError(UiText.Get("文件已打开；无法读取持久信任，脚本保持停用：") + ex.Message); }
         }
     }
     private async Task<bool> SaveAsync(bool saveAs)
@@ -504,7 +517,7 @@ public sealed partial class MainWindow : Window
         }
         if (_calculationPending && _settings.Value.Calculation != DesktopCalculationMode.Automatic)
         {
-            _status.Text = UiText.Get("保存前重算未完成，本次保存已取消。") + _calculationFailure;
+            ReportError(UiText.Get("保存前重算未完成，本次保存已取消。") + _calculationFailure);
             return false;
         }
         var snapshot = Document.Snapshot;
@@ -564,7 +577,7 @@ public sealed partial class MainWindow : Window
     private Task PlaceSheets(SheetNavigationPlacement placement) { _settings.Save(_settings.Value with { Sheets = placement }); ApplySheetPlacement(); return Task.CompletedTask; }
     private async Task CalculateAsync()
     {
-        if (Document.IsReadOnly) { _status.Text = UiText.Get(DocumentSession.ReadOnlyMessage); return; }
+        if (Document.IsReadOnly) { ReportError(UiText.Get(DocumentSession.ReadOnlyMessage)); return; }
         if (!await CommitEditorsAsync()) return;
         _calculationPending = true; await CalculatePendingCoreAsync(true);
     }
@@ -598,7 +611,7 @@ public sealed partial class MainWindow : Window
         {
             // Native text controls retain their own copy/select/navigation behavior.
             if (e.Source is TextBox text && text != _grid.CellEditor && !text.IsReadOnly) return;
-            e.Handled = true; _status.Text = UiText.Get(DocumentSession.ReadOnlyMessage); return;
+            e.Handled = true; ReportError(UiText.Get(DocumentSession.ReadOnlyMessage)); return;
         }
         if (e.Key == Key.Escape && _calculationCancellation is not null) { _calculationCancellation.Cancel(); e.Handled = true; return; }
         if (e.Key == Key.F6)
@@ -613,7 +626,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         // Search editing and dropdown navigation own their keys; they must not clear or paste into worksheet cells.
-        if (AutomationPickerOwnsKeyboard) return;
+        if (AutomationPickerOwnsKeyboard || (_errorBanner.IsKeyboardFocusWithin && e.Key is Key.C or Key.A)) return;
         if (ExcelShortcut(e) is { } excelAction) { e.Handled = true; await PerformAsync(excelAction); return; }
         if (e.Key == Key.Escape && _formatBrush is not null) { _formatBrush = null; _status.Text = UiText.Get("已取消格式刷。"); e.Handled = true; return; }
         if (e.Key == Key.Escape && _clipboardCells?.IsCut == true && !_grid.IsEditing)

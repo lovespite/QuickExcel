@@ -331,7 +331,7 @@ public sealed partial class MainWindow
                 await Task.Run(() => ScriptTrust.AcceptExecutionPolicy(modules));
         }
         catch (QuickExcel.Security.UserProtectionUnavailableException ex)
-        { _status.Text = UiText.Get("脚本已应用；无法记住当前引擎策略，下次打开仍需手动应用：") + ex.Message; }
+        { ReportError(UiText.Get("脚本已应用；无法记住当前引擎策略，下次打开仍需手动应用：") + ex.Message); }
     }
     private async Task EnableVerifiedScriptsAsync()
     {
