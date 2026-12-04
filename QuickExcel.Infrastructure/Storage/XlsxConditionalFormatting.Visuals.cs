@@ -70,7 +70,7 @@ internal static partial class XlsxConditionalFormatting
     private static Dictionary<string, (CellRectangle[] Ranges, XElement Bar)> ReadExtendedBars(XElement sheet)
     {
         var result = new Dictionary<string, (CellRectangle[], XElement)>(StringComparer.OrdinalIgnoreCase);
-        var containers = sheet.Elements(Main + "extLst").Elements(Main + "ext").Where(e => string.Equals((string?)e.Attribute("uri"), VisualExtension, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var containers = sheet.Elements(Main + "extLst").Elements(Main + "ext").Where(e => IsWorksheetExtension((string?)e.Attribute("uri"))).ToArray();
         if (containers.Length > 1) throw new NotSupportedException("条件格式扩展容器重复。");
         if (sheet.Descendants().Any(e => e.Name.Namespace != Main && e.Name.LocalName is "conditionalFormatting" or "conditionalFormattings" && !e.Ancestors().Any(containers.Contains)))
             throw new NotSupportedException("未知条件格式扩展。");
@@ -161,10 +161,5 @@ internal static partial class XlsxConditionalFormatting
                     new XElement(Xm + "sqref", string.Join(' ', rule.Ranges)));
             }))));
     }
-    public static XElement Shape(XElement root)
-    {
-        var copy = new XElement(root);
-        copy.Elements(Main + "extLst").Elements(Main + "ext").Where(e => string.Equals((string?)e.Attribute("uri"), VisualExtension, StringComparison.OrdinalIgnoreCase)).Remove();
-        copy.Elements(Main + "extLst").Where(e => !e.HasElements && !e.Attributes().Any(a => !a.IsNamespaceDeclaration)).Remove(); return copy;
-    }
+    internal static bool IsWorksheetExtension(string? uri) => string.Equals(uri, VisualExtension, StringComparison.OrdinalIgnoreCase);
 }

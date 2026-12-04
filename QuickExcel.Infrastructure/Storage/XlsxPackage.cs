@@ -187,7 +187,8 @@ internal sealed class XlsxPackage
         var childSet = children.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
         var attributeSet = attributes.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
         foreach (var child in element.Elements())
-            if ((child.Name.Namespace != element.Name.Namespace || !childSet.Contains(child.Name.LocalName)) && !XlsxOfficeMetadata.RecognizesChild(element, child))
+            if ((child.Name.Namespace != element.Name.Namespace || !childSet.Contains(child.Name.LocalName)) &&
+                !IsKnownWorksheetExtensionList(element, child) && !XlsxOfficeMetadata.RecognizesChild(element, child))
                 Loss($"{part}: 未建模元素 {child.Name}", element.Name.LocalName + "/" + child.Name.LocalName, part, child,
                     typeNamespace: child.Name.Namespace == element.Name.Namespace ? null : child.Name.NamespaceName);
         foreach (var attribute in element.Attributes().Where(a => !a.IsNamespaceDeclaration))
@@ -195,6 +196,21 @@ internal sealed class XlsxPackage
                 Loss($"{part}: 未建模属性 {element.Name.LocalName}/@{attribute.Name}", element.Name.LocalName + "/@" + attribute.Name.LocalName, part, element,
                     typeNamespace: attribute.Name.NamespaceName.Length == 0 ? null : attribute.Name.NamespaceName);
     }
+    // The feature readers validate each payload on the original tree. Any other child or
+    // non-namespace list attribute must still produce the worksheet/extLst loss diagnostic.
+    private static bool IsKnownWorksheetExtensionList(XElement parent, XElement list)
+    {
+        if (parent.Name != Main + "worksheet" || list.Name != Main + "extLst" ||
+            list.Attributes().Any(a => !a.IsNamespaceDeclaration)) return false;
+        foreach (var extension in list.Elements())
+        {
+            if (extension.Name != Main + "ext") return false;
+            var uri = (string?)extension.Attribute("uri");
+            if (!XlsxFiltering.IsWorksheetExtension(uri) && !XlsxConditionalFormatting.IsWorksheetExtension(uri)) return false;
+        }
+        return true;
+    }
+
     internal static string Attr(XElement element, XName name) =>
         (string?)element.Attribute(name) is { Length: > 0 } text ? text : throw new InvalidDataException($"缺少属性 {name}。");
     private static string SourceForRelationships(string path)

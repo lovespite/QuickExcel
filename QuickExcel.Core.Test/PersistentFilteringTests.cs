@@ -33,6 +33,63 @@ public sealed class PersistentFilteringTests : IDisposable
         edit(xml.Root!); entry.Delete(); using var output = zip.CreateEntry("xl/worksheets/sheet1.xml").Open(); xml.Save(output);
     }
 
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(false, "unknownUri")]
+    [InlineData(true, "unknownUri")]
+    [InlineData(true, "foreignElement")]
+    [InlineData(true, "listAttribute")]
+    public void WorksheetShapePreservesModeledExtensionsAndGuardsUnknownContent(bool modeled, string? unknown)
+    {
+        using var source = new DocumentSession(Fixture());
+        var id = source.Snapshot.Sheets[0].Id;
+        if (modeled)
+        {
+            source.Execute(new SetAutoFilterCommand(id, Filter()));
+            var bar = QuickExcel.Presentation.ConditionalVisualPresets.DataBar(new(1, 1, 4, 1), "FF638EC6", gradient: false);
+            source.Execute(new SetConditionalFormatsCommand(id, [bar]));
+        }
+        var path = FilePath("extensions.xlsx");
+        _storage.Save(path, source.Snapshot);
+        EditPart(path, root =>
+        {
+            var list = root.Element(Ns + "extLst");
+            Assert.Equal(modeled, list is not null);
+            if (list is null && unknown is null) return;
+            if (list is null) root.Add(list = new XElement(Ns + "extLst"));
+            list.SetAttributeValue(XNamespace.Xmlns + "other", "urn:other");
+            switch (unknown)
+            {
+                case "unknownUri": list.Add(new XElement(Ns + "ext", new XAttribute("uri", "urn:other"))); break;
+                case "foreignElement": list.Add(new XElement(XName.Get("ext", "urn:other"), new XAttribute("uri", "urn:quickexcel:filter-rows:v1"))); break;
+                case "listAttribute": list.SetAttributeValue("other", "1"); break;
+            }
+        });
+
+        var read = _storage.Open(path);
+        var sheet = read.Sheets[0];
+        Assert.True(source.Snapshot.Sheets[0].Data.ContentEquals(sheet.Data));
+        Assert.True(sheet.Rows[2].Hidden); // Manually hidden even when the filter also hides this row.
+        if (unknown is null)
+        {
+            Assert.Empty(read.FileState!.CompatibilityIssues);
+            return;
+        }
+
+        var diagnostic = Assert.Single(read.FileState!.CompatibilityDiagnostics, d => d.Feature == "worksheet/extLst");
+        Assert.Equal(CompatibilityKind.PreservedOnly, diagnostic.Kind);
+        Assert.Equal("xl/worksheets/sheet1.xml", diagnostic.Part);
+        Assert.Equal(sheet.Name, diagnostic.SheetName);
+        var original = File.ReadAllBytes(path);
+        _storage.Save(FilePath("unchanged.xlsx"), read);
+        Assert.Equal(original, File.ReadAllBytes(FilePath("unchanged.xlsx")));
+        using var edited = new DocumentSession(read);
+        edited.Execute(new SetCellsCommand([new(new(sheet.Id, 6, 0), N(7).Content)]));
+        Assert.Throws<WorkbookCompatibilityException>(() => _storage.Save(path, edited.Snapshot));
+        Assert.Equal(original, File.ReadAllBytes(path));
+    }
+
     [Fact]
     public void UntrustedGeneratedRowHintsCannotRemoveSourceRowFormatting()
     {

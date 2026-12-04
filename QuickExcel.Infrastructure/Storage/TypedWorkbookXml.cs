@@ -95,7 +95,7 @@ internal static class TypedWorkbookXml
             var sheet = package.XmlPart(path).Root!;
             if (sheet.Name != Main + "worksheet") throw new InvalidDataException("无效工作表部件。");
             if (sheet.Elements(Main + "sheetFormatPr").Count() > 1) throw new InvalidDataException("工作表默认格式重复。");
-            package.Shape(XlsxConditionalFormatting.Shape(XlsxFiltering.Shape(sheet)), "autoFilter sortState tableParts dataValidations conditionalFormatting dimension sheetPr sheetViews sheetFormatPr cols sheetData sheetProtection mergeCells hyperlinks printOptions pageMargins pageSetup headerFooter rowBreaks colBreaks drawing legacyDrawing", "", path);
+            package.Shape(sheet, "autoFilter sortState tableParts dataValidations conditionalFormatting dimension sheetPr sheetViews sheetFormatPr cols sheetData sheetProtection mergeCells hyperlinks printOptions pageMargins pageSetup headerFooter rowBreaks colBreaks drawing legacyDrawing", "", path);
             var sharedFormulas = ReadSheetReferences(sheet, path, package, budget, ref cellCount);
             var dynamicRanges = new Dictionary<CellPosition, CellRectangle>();
             var cells = new Dictionary<CellPosition, CellSnapshot>();

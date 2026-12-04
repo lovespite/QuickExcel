@@ -16,15 +16,25 @@ public sealed class WorkbookDependencyIndex
         public bool Volatile { get; set; }
         public bool VisibilityBlocked { get; set; }
         public string? PortableFormula { get; set; }
-        public HashSet<CellAddress> Dependencies { get; } = [];
-        public HashSet<CellAddress> Dependents { get; } = [];
     }
 
     internal Dictionary<CellAddress, Node> Nodes { get; } = [];
     internal bool CanReusePlan { get; private set; } = true;
     private const int MultipleColumns = -1;
-    private readonly Dictionary<CellAddress, List<CellAddress>> _points = [];
+    private readonly Dictionary<CellAddress, List<int>> _points = [];
     private readonly Dictionary<(SheetId Sheet, int Column), Interval> _ranges = [];
+    private readonly CellAddress[] _addresses;
+    private readonly Adjacency _dependencies, _dependents;
+
+    // Node.Order is the dense ID for this plan and the workbook's evaluation priority.
+    private sealed class Adjacency(int[] offsets, int[] neighbors)
+    {
+        public ReadOnlySpan<int> this[int id] => neighbors.AsSpan(offsets[id], offsets[id + 1] - offsets[id]);
+    }
+
+    internal CellAddress Address(int id) => _addresses[id];
+    internal ReadOnlySpan<int> Dependencies(int id) => _dependencies[id];
+    internal ReadOnlySpan<int> Dependents(int id) => _dependents[id];
     public IReadOnlySet<CellAddress> CycleMembers { get; }
     public IReadOnlySet<CellAddress> NonPortableCells { get; }
 
@@ -97,12 +107,12 @@ public sealed class WorkbookDependencyIndex
                     {
                         var point = new CellAddress(target, reference.Row, reference.Column);
                         if (!_points.TryGetValue(point, out var uses)) _points[point] = uses = new(1);
-                        if (uses.Count == 0 || uses[^1] != address) uses.Add(address);
+                        if (uses.Count == 0 || uses[^1] != node.Order) uses.Add(node.Order);
                         continue;
                     }
                     var key = (target, reference.Column == reference.EndColumn ? reference.Column : MultipleColumns);
                     if (!references.TryGetValue(key, out var entries)) references[key] = entries = [];
-                    entries.Add(new(reference, address));
+                    entries.Add(new(reference, node.Order));
                 }
                 if (includePortability && FormulaSyntax.TryPrintPortable(node.Expression, out var portable)) node.PortableFormula = portable;
             }
@@ -112,39 +122,73 @@ public sealed class WorkbookDependencyIndex
                 CanReusePlan = false;
         }
         foreach (var (key, entries) in references) { check(); _ranges[key] = Interval.Build(entries)!; }
-        var edges = 0;
-        foreach (var (address, node) in Nodes)
-        {
-            check();
-            foreach (var dependent in DirectDependents(address, check))
-            {
-                if (!node.Dependents.Add(dependent)) continue;
-                Nodes[dependent].Dependencies.Add(address);
-                if (++edges > 2_000_000) throw new InvalidOperationException("公式依赖超过 2,000,000 条，未发布本轮结果。");
-            }
-        }
-        if (spills is not null)
-        foreach (var spill in spills.Values)
-        {
-            if (!Nodes.TryGetValue(spill.Anchor, out var producer)) continue;
-            for (var row = 0; row < spill.Array.Rows; row++)
-            for (var column = 0; column < spill.Array.Columns; column++)
-            {
-                check();
-                if (row == 0 && column == 0) continue;
-                foreach (var dependent in DirectDependents(new(spill.Anchor.SheetId, spill.Anchor.Row + row, spill.Anchor.Column + column), check))
-                {
-                    if (!producer.Dependents.Add(dependent)) continue;
-                    Nodes[dependent].Dependencies.Add(spill.Anchor);
-                    if (++edges > 2_000_000) throw new InvalidOperationException("数组公式依赖超过 2,000,000 条。");
-                }
-            }
-        }
+        _addresses = new CellAddress[Nodes.Count];
+        foreach (var (address, node) in Nodes) _addresses[node.Order] = address;
+        (_dependencies, _dependents) = BuildEdges(check, spills);
         CycleMembers = FindCycles(check);
         NonPortableCells = !includePortability ? new HashSet<CellAddress>() : Closure(Nodes.Where(p => p.Value.Script || p.Value.VisibilityBlocked || p.Value.ParseError is not null || p.Value.PortableFormula is null || !p.Value.Cell.Content.DynamicArray && p.Value.Expression is ReferenceNode { IsRange: true }
             || FormulaSyntax.Walk(p.Value.Expression).OfType<FunctionNode>().Any(f => !StandardFunctions.AcceptsArguments(f.Name, f.Arguments.Count))
             || FormulaSyntax.Walk(p.Value.Expression).OfType<ValueNode>().Any(n => n.Value.Kind == CellValueKind.Error && n.Value.ErrorCode is CellErrorCode.Cycle or CellErrorCode.Script))
             .Select(p => p.Key).Concat(CycleMembers), check);
+    }
+
+    private (Adjacency Dependencies, Adjacency Dependents) BuildEdges(Action check,
+        IReadOnlyDictionary<CellAddress, QuickExcel.Core.FormulaSpill>? spills)
+    {
+        int count = Nodes.Count;
+        var outgoing = new int[count + 1];
+        var incoming = new int[count + 1];
+        var seen = new int[count];
+        var targets = new List<int>();
+        // Visit each producer and its spill together. A generation per producer deduplicates
+        // point, overlapping range and spill references without clearing a set for every node.
+        void AddConsumers(int producer, CellAddress address, bool spillChild)
+        {
+            foreach (int consumer in DirectDependents(address, check))
+            {
+                if (seen[consumer] == producer + 1) continue;
+                seen[consumer] = producer + 1;
+                if (targets.Count == 2_000_000)
+                    throw new InvalidOperationException(spillChild ? "数组公式依赖超过 2,000,000 条。" : "公式依赖超过 2,000,000 条，未发布本轮结果。");
+                targets.Add(consumer);
+                incoming[consumer + 1]++;
+            }
+        }
+        for (int producer = 0; producer < count; producer++)
+        {
+            check();
+            var anchor = Address(producer);
+            AddConsumers(producer, anchor, false);
+            if (spills is not null && spills.TryGetValue(anchor, out var spill))
+            {
+                for (int row = 0; row < spill.Array.Rows; row++)
+                for (int column = 0; column < spill.Array.Columns; column++)
+                {
+                    check();
+                    if (row != 0 || column != 0)
+                        AddConsumers(producer, new(anchor.SheetId, anchor.Row + row, anchor.Column + column), true);
+                }
+            }
+            outgoing[producer + 1] = targets.Count;
+        }
+
+        // Prefix sums delimit each consumer's slice. Reuse the generation table as write
+        // cursors to transpose the graph without querying the spatial index a second time.
+        var cursor = seen;
+        for (int id = 0; id < count; id++)
+        {
+            if ((id & 1023) == 0) check();
+            cursor[id] = incoming[id];
+            incoming[id + 1] += incoming[id];
+        }
+        var sources = new int[targets.Count];
+        for (int producer = 0; producer < count; producer++)
+            for (int i = outgoing[producer]; i < outgoing[producer + 1]; i++)
+            {
+                if ((i & 1023) == 0) check();
+                sources[cursor[targets[i]]++] = producer;
+            }
+        return (new(incoming, sources), new(outgoing, targets.ToArray()));
     }
 
     public IReadOnlySet<CellAddress> AffectedBy(IEnumerable<CellAddress> edits) => AffectedBy(edits, () => { });
@@ -155,7 +199,7 @@ public sealed class WorkbookDependencyIndex
         {
             check();
             if (Nodes.ContainsKey(edit)) seeds.Add(edit);
-            seeds.UnionWith(DirectDependents(edit, check));
+            else foreach (int id in DirectDependents(edit, check)) seeds.Add(Address(id));
         }
         return Closure(seeds, check);
     }
@@ -167,12 +211,16 @@ public sealed class WorkbookDependencyIndex
         {
             check();
             if (!Nodes.TryGetValue(address, out var node)) continue;
-            foreach (var dependent in node.Dependents) if (found.Add(dependent)) queue.Enqueue(dependent);
+            foreach (int id in Dependents(node.Order))
+            {
+                var dependent = Address(id);
+                if (found.Add(dependent)) queue.Enqueue(dependent);
+            }
         }
         return found;
     }
 
-    internal IEnumerable<CellAddress> DirectDependents(CellAddress address, Action check)
+    internal IEnumerable<int> DirectDependents(CellAddress address, Action check)
     {
         if (_points.TryGetValue(address, out var uses))
             foreach (var dependent in uses) { check(); yield return dependent; }
@@ -185,41 +233,80 @@ public sealed class WorkbookDependencyIndex
     // Iterative Kosaraju avoids overflowing the managed stack on long workbook chains.
     private HashSet<CellAddress> FindCycles(Action check)
     {
-        var visited = new HashSet<CellAddress>(); var finish = new List<CellAddress>();
-        foreach (var (start, node) in Nodes)
+        var visited = new bool[Nodes.Count]; var finish = new List<int>();
+        var frames = new Stack<(int Id, int Next)>();
+        for (int start = 0; start < Nodes.Count; start++)
         {
             check();
-            if (node.Dependencies.Count == 0 && node.Dependents.Count == 0) continue;
-            if (!visited.Add(start)) continue;
-            var stack = new Stack<(CellAddress Address, IEnumerator<CellAddress> Edges)>();
-            stack.Push((start, Nodes[start].Dependencies.GetEnumerator()));
-            while (stack.TryPeek(out var frame))
+            if (visited[start] || Dependencies(start).IsEmpty && Dependents(start).IsEmpty) continue;
+            visited[start] = true;
+            frames.Push((start, 0));
+            while (frames.TryPop(out var frame))
             {
                 check();
-                if (frame.Edges.MoveNext())
-                {
-                    var next = frame.Edges.Current;
-                    if (visited.Add(next)) stack.Push((next, Nodes[next].Dependencies.GetEnumerator()));
-                }
-                else { frame.Edges.Dispose(); stack.Pop(); finish.Add(frame.Address); }
+                var edges = Dependencies(frame.Id);
+                if (frame.Next == edges.Length) { finish.Add(frame.Id); continue; }
+                frames.Push((frame.Id, frame.Next + 1));
+                int next = edges[frame.Next];
+                if (visited[next]) continue;
+                visited[next] = true;
+                frames.Push((next, 0));
             }
         }
-        visited.Clear(); var cycles = new HashSet<CellAddress>();
+        Array.Clear(visited);
+        var cycles = new HashSet<CellAddress>();
+        var component = new List<int>(); var stack = new Stack<int>();
         for (var i = finish.Count - 1; i >= 0; i--)
         {
-            var start = finish[i]; if (!visited.Add(start)) continue;
-            var component = new List<CellAddress>(); var stack = new Stack<CellAddress>(); stack.Push(start);
+            int start = finish[i];
+            if (visited[start]) continue;
+            visited[start] = true;
+            component.Clear();
+            stack.Push(start);
             while (stack.TryPop(out var current))
             {
                 check(); component.Add(current);
-                foreach (var next in Nodes[current].Dependents) if (visited.Add(next)) stack.Push(next);
+                foreach (int next in Dependents(current))
+                {
+                    if (visited[next]) continue;
+                    visited[next] = true;
+                    stack.Push(next);
+                }
             }
-            if (component.Count > 1 || Nodes[start].Dependencies.Contains(start)) cycles.UnionWith(component);
+            if (component.Count > 1 || Dependencies(start).Contains(start))
+                foreach (int id in component) cycles.Add(Address(id));
         }
         return cycles;
     }
 
-    private sealed record Entry(ReferenceNode Range, CellAddress Dependent);
+    // Both scalar and array rounds publish cycle members first. Their outgoing edges
+    // are already satisfied and their negative counts keep them out of the ready queue.
+    internal IEnumerable<int> EvaluationOrder(Action check)
+    {
+        var pending = new int[Nodes.Count];
+        for (int id = 0; id < pending.Length; id++) pending[id] = Dependencies(id).Length;
+        foreach (var address in CycleMembers)
+        {
+            check();
+            int id = Nodes[address].Order;
+            pending[id] = -1;
+            foreach (int dependent in Dependents(id)) pending[dependent]--;
+        }
+        var ready = new PriorityQueue<int, int>();
+        for (int id = 0; id < pending.Length; id++)
+        {
+            if ((id & 1023) == 0) check();
+            if (pending[id] == 0) ready.Enqueue(id, id);
+        }
+        while (ready.TryDequeue(out int id, out _))
+        {
+            yield return id;
+            foreach (int dependent in Dependents(id))
+                if (--pending[dependent] == 0) ready.Enqueue(dependent, dependent);
+        }
+    }
+
+    private sealed record Entry(ReferenceNode Range, int Dependent);
     private sealed class Interval(int center, Entry[] crossing, Interval? left, Interval? right)
     {
         public static Interval? Build(List<Entry> entries)
@@ -230,7 +317,7 @@ public sealed class WorkbookDependencyIndex
                 Build(entries.Where(e => e.Range.EndRow < center).ToList()),
                 Build(entries.Where(e => e.Range.Row > center).ToList()));
         }
-        public IEnumerable<CellAddress> Query(int row, int column, Action check)
+        public IEnumerable<int> Query(int row, int column, Action check)
         {
             foreach (var entry in crossing) { check(); if (entry.Range.Contains(row, column)) yield return entry.Dependent; }
             var next = row < center ? left : row > center ? right : null;

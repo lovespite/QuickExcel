@@ -174,12 +174,7 @@ internal static partial class XlsxFiltering
         catch (ArgumentException ex) { throw new NotSupportedException("排序状态包含当前不能重新应用的键：" + ex.Message, ex); }
     }
 
-    public static XElement Shape(XElement root)
-    {
-        var result = new XElement(root);
-        result.Elements(Main + "extLst").Elements(Main + "ext").Where(e => (string?)e.Attribute("uri") is Extension or CalendarExtension).Remove();
-        result.Elements(Main + "extLst").Where(e => !e.HasElements && !e.HasAttributes).Remove(); return result;
-    }
+    internal static bool IsWorksheetExtension(string? uri) => uri is Extension or CalendarExtension;
 
     private static ImmutableHashSet<int> Rows(string? text)
     {

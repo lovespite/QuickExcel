@@ -60,17 +60,22 @@ internal static class ArrayCalculationRound
             foreach (var address in index.CycleMembers)
                 if (blocked.Contains(address)) Store(address, index.Nodes[address].Cell.Calculation?.Value, CalculationState.Blocked, note: "函数不可用，保留来源缓存。");
                 else Store(address, CellValue.FromError(CellErrorCode.Cycle), CalculationState.Error, note: "公式或溢出结果存在循环依赖。");
-            var pending = index.Nodes.ToDictionary(p => p.Key, p => p.Value.Dependencies.Count(d => !index.CycleMembers.Contains(d)));
-            var ready = new PriorityQueue<CellAddress, int>();
-            foreach (var (address, node) in index.Nodes)
-                if (pending[address] == 0 && !index.CycleMembers.Contains(address)) ready.Enqueue(address, node.Order);
-            while (ready.TryDequeue(out var address, out _))
+            foreach (int id in index.EvaluationOrder(check))
             {
-                check(); var node = index.Nodes[address];
-                var dependencies = node.Dependencies.ToDictionary(d => d, d => cells[d]);
-                if (blocked.Contains(address) || dependencies.Values.Any(d => d.State == CalculationState.Blocked))
+                check();
+                var address = index.Address(id);
+                var node = index.Nodes[address];
+                var upstreamBlocked = false;
+                var upstreamCycle = false;
+                foreach (int dependency in index.Dependencies(id))
+                {
+                    var d = cells[index.Address(dependency)];
+                    upstreamBlocked |= d.State == CalculationState.Blocked;
+                    upstreamCycle |= d.Value is { Kind: CellValueKind.Error, ErrorCode: CellErrorCode.Cycle };
+                }
+                if (blocked.Contains(address) || upstreamBlocked)
                     Store(address, node.Cell.Calculation?.Value, CalculationState.Blocked, note: "函数不可用或上游受阻；旧缓存不是本轮新结果。");
-                else if (dependencies.Values.Any(d => d.Value is { Kind: CellValueKind.Error, ErrorCode: CellErrorCode.Cycle }))
+                else if (upstreamCycle)
                     Store(address, CellValue.FromError(CellErrorCode.Cycle), CalculationState.Error, note: "上游存在循环依赖。");
                 else
                 {
@@ -96,8 +101,6 @@ internal static class ArrayCalculationRound
                         Store(address, scalar, scalar.Kind == CellValueKind.Error ? CalculationState.Error : CalculationState.Fresh);
                     }
                 }
-                foreach (var dependent in node.Dependents)
-                    if (--pending[dependent] == 0 && !index.CycleMembers.Contains(dependent)) ready.Enqueue(dependent, index.Nodes[dependent].Order);
             }
             if (cells.Count != index.Nodes.Count) throw new InvalidOperationException("数组依赖计划未完成，整轮结果未提交。");
             // Retain the footprint which established an actual self/dependency cycle so removing

@@ -16,7 +16,7 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
     private readonly object _gate = new();
     private Cache? _cache;
     private sealed record Cache(CalculationRequest Request, CalculationResult Result, WorkbookDependencyIndex? Plan,
-        List<CellAddress>? EvaluationOrder);
+        List<int>? EvaluationOrder);
 
     public CalculationResult Calculate(CalculationRequest request, CancellationToken cancellationToken = default)
     {
@@ -119,17 +119,13 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
         // on F9. Replay its schedule without recounting or releasing every edge.
         var order = plan is not null ? prior!.EvaluationOrder : null;
         var recordOrder = order is null && index.CanReusePlan && !request.ScriptsEnabled && !request.IsProvisional
-            ? new List<CellAddress>(index.Nodes.Count) : null;
-        var pending = order is null ? index.Nodes.ToDictionary(p => p.Key, p => p.Value.Dependencies.Count(d => !index.CycleMembers.Contains(d))) : null;
-        var ready = new PriorityQueue<CellAddress, int>();
+            ? new List<int>(index.Nodes.Count) : null;
         foreach (var address in index.CycleMembers)
             if (blockedByUnavailable.Contains(address)) Store(address, index.Nodes[address].Cell.Calculation?.Value, CalculationState.Blocked, ["包含不可用函数，不能据部分依赖图确认计算语义；保留旧缓存。"]);
             else Store(address, CellValue.FromError(CellErrorCode.Cycle), CalculationState.Error, ["循环引用：此单元格属于循环强连通分量。"]);
-        if (pending is not null) foreach (var (address, node) in index.Nodes)
-            if (pending[address] == 0 && !index.CycleMembers.Contains(address)) ready.Enqueue(address, node.Order);
         IScriptInvocationBatch? batch = null;
         var queued = new List<(CellAddress Address, TypedEvaluator.PreparedScriptCall Call)>();
-        var queuedAddresses = new HashSet<CellAddress>();
+        var queuedIds = new HashSet<int>();
         void StoreEvaluated(CellAddress address, Func<CellValue> evaluate)
         {
             var notes = new List<string>();
@@ -162,19 +158,21 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
                 var (address, call) = queued[i];
                 StoreEvaluated(address, () => evaluator.CompleteScript(call, replies[i]));
             }
-            batch = null; queued.Clear(); queuedAddresses.Clear();
+            batch = null; queued.Clear(); queuedIds.Clear();
         }
-        var next = 0;
-        while (order is not null ? next < order.Count : ready.Count > 0)
+        foreach (int id in order ?? index.EvaluationOrder(Check))
         {
             Check();
-            var address = order is not null ? order[next++] : ready.Dequeue();
-            recordOrder?.Add(address);
+            var address = index.Address(id);
+            recordOrder?.Add(id);
             var node = index.Nodes[address];
             var canBatch = runtime is IScriptBatchRuntime && evaluator.CanBatch(node.Expression);
             // Release graph edges in exactly the original priority order, but flush before a
             // consumer reads a pending result or any non-batchable expression executes.
-            if (!canBatch || node.Dependencies.Overlaps(queuedAddresses)) Flush();
+            if (!canBatch) Flush();
+            else if (queuedIds.Count > 0)
+                foreach (int dependency in index.Dependencies(id))
+                    if (queuedIds.Contains(dependency)) { Flush(); break; }
             if (reusable && !affected!.Contains(address) && prior!.Result.Cells.TryGetValue(address, out var cached)
                 && cached.State is CalculationState.Fresh or CalculationState.Error)
             {
@@ -184,10 +182,16 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
             {
                 evaluated++;
                 var notes = new List<string>();
-                var dependencies = node.Dependencies.Select(d => cells[d]).ToArray();
-                var blocked = blockedByUnavailable.Contains(address) || !request.ScriptsEnabled && node.Script || dependencies.Any(d => d.State == CalculationState.Blocked);
+                var blocked = blockedByUnavailable.Contains(address) || !request.ScriptsEnabled && node.Script;
+                var upstreamCycle = false;
+                foreach (int dependency in index.Dependencies(id))
+                {
+                    var d = cells[index.Address(dependency)];
+                    blocked |= d.State == CalculationState.Blocked;
+                    upstreamCycle |= d.State == CalculationState.Error && d.Value is { Kind: CellValueKind.Error, ErrorCode: CellErrorCode.Cycle };
+                }
                 CellValue? value;
-                if (!blocked && dependencies.Any(d => d.State == CalculationState.Error && d.Value is { Kind: CellValueKind.Error, ErrorCode: CellErrorCode.Cycle }))
+                if (!blocked && upstreamCycle)
                 {
                     value = CellValue.FromError(CellErrorCode.Cycle);
                     notes.Add("依赖循环引用：此单元格不属于循环分量，其上游包含循环。");
@@ -210,7 +214,7 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
                     {
                         Flush();
                         StoreEvaluated(address, () => throw e);
-                        goto ReleaseDependents;
+                        continue;
                     }
                     if (prepared is TypedEvaluator.PreparedScriptCall call)
                     {
@@ -222,22 +226,18 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
                             if (!batch.TryAdd(call.Descriptor.Name, call.Arguments))
                                 throw new ScriptRuntimeFailureException("InputLimit", "单次脚本调用超过批次限额。");
                         }
-                        queued.Add((address, call)); queuedAddresses.Add(address);
+                        queued.Add((address, call)); queuedIds.Add(id);
                     }
                     else
                     {
                         Flush();
                         StoreEvaluated(address, () => prepared is CellValue error ? error : evaluator.CellResult(node.Expression));
                     }
-                    goto ReleaseDependents;
+                    continue;
                 }
                 Flush();
                 Store(address, value, blocked ? CalculationState.Blocked : value?.Kind == CellValueKind.Error ? CalculationState.Error : CalculationState.Fresh, notes);
             }
-        ReleaseDependents:
-            if (pending is null) continue;
-            foreach (var dependent in node.Dependents)
-                if (--pending[dependent] == 0 && !index.CycleMembers.Contains(dependent)) ready.Enqueue(dependent, index.Nodes[dependent].Order);
         }
         Flush();
         Check();

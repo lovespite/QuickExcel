@@ -1,5 +1,7 @@
 # QuickExcel 架构与实施文档
 
+2026-12-04 的 [XLSX 打开与重算内存优化](90-xlsx-memory-optimization-plan.md) 记录 13.10.0 去掉工作表深复制、压缩公式依赖图后的分阶段实测、验收结果和后续决策。
+
 2026-12-03 更新的[命令行脚本与 Windows MSI](89-headless-xlsx-automation-plan.md) 介绍 12.1.0 的 JavaScript 和 TypeScript 脚本、可选输入与输出、多工作簿保存、目录和网络授权、退出码以及旧版命令迁移。
 
 2026-11-27：[工作簿虚拟文件与用户选择的本机文件](88-script-user-selected-files.md) 记录 `workbook.files` 迁移、v4 `host.fs` 编辑器补全，以及 9.0.0 在 Windows 上的系统选择器、目录授权和文件流。

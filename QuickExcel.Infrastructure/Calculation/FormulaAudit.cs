@@ -65,9 +65,16 @@ public static class FormulaAudit
         }
         IEnumerable<CellAddress> Consumers()
         {
-            foreach (var address in index.DirectDependents(origin, Check)) yield return address;
             // A formula reading a spill child depends on its anchor even without a literal anchor reference.
-            if (index.Nodes.TryGetValue(origin, out var node)) foreach (var address in node.Dependents) yield return address;
+            if (index.Nodes.TryGetValue(origin, out var node))
+            {
+                for (int i = 0; i < index.Dependents(node.Order).Length; i++)
+                {
+                    Check();
+                    yield return index.Address(index.Dependents(node.Order)[i]);
+                }
+            }
+            else foreach (int id in index.DirectDependents(origin, Check)) yield return index.Address(id);
         }
         foreach (var address in Consumers().Distinct().OrderBy(a => snapshot.Sheets.IndexOf(snapshot.GetSheet(a.SheetId))).ThenBy(a => a.Row).ThenBy(a => a.Column))
         {
