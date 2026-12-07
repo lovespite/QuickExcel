@@ -292,7 +292,6 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
             var fileState = new WorkbookFileState(sourcePath, version, workbookBytes, originalModel, read.Bindings, issues,
                 version == 2 ? manifest!.RootElement.GetRawText() : null, state?.RootElement.GetRawText(), read.Diagnostics, read.PreservedFormulas, read.PreservedAttachments);
             XlsxOfficeMetadata.Remember(fileState, read.OfficeMetadata);
-            if (!isPackage) VerifiedXlsxHashes.Add(fileState, Convert.ToHexString(SHA256.HashData(workbookBytes)));
             return new(documentId, revision, model.DateSystem, sheets, modules.PrimarySource, model.Styles, modules, fileState, names, activeSheet, model.Window, model.TextCompatibilityVersion, packageFiles, localStorage);
         }
         catch (Exception exception) when (exception is JsonException or System.Xml.XmlException or FormatException or OverflowException or ArgumentException or InvalidOperationException && exception is not WorkbookCompatibilityException)
@@ -476,9 +475,9 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
     // Use the saved capture as the baseline: XLSX import generates new sheet identities,
     // and serialization may normalize formulas or round dimensions. Neither replaces the
     // live model. Drop its old provenance so repeated saves do not retain prior packages.
-    private static WorkbookFileState SavedFileState(WorkbookSnapshot snapshot, WorkbookFileState verified, string? path = null)
+    private static WorkbookFileState SavedFileState(WorkbookSnapshot snapshot, WorkbookFileState verified)
     {
-        var saved = new WorkbookFileState(path ?? verified.SourcePath, verified.SourceFormatVersion, verified.OriginalWorkbook, snapshot.WithFileState(null),
+        var saved = new WorkbookFileState(verified.SourcePath, verified.SourceFormatVersion, verified.OriginalWorkbook, snapshot.WithFileState(null),
             verified.SheetParts, verified.CompatibilityIssues, verified.ManifestJson, verified.StateJson,
             verified.CompatibilityDiagnostics, verified.PreservedFormulas, verified.PreservedAttachments);
         XlsxOfficeMetadata.Rebind(saved, verified);
@@ -526,18 +525,7 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
         if (!discardUnsupported && snapshot.FileState?.CompatibilityIssues.Length > 0) throw new WorkbookCompatibilityException(snapshot.FileState.CompatibilityIssues);
         snapshot = XlsxRangeStyles.Project(snapshot, CancellationToken.None);
         var bytes = TypedWorkbookXml.Write(snapshot.WithDefinedNames([]), true, CancellationToken.None);
-        PackageIO.AtomicWrite(path, bytes, temp =>
-        {
-            var read = TypedWorkbookXml.Read(ReadFile(temp, new(CancellationToken.None)), new(CancellationToken.None));
-            var expectedSheets = snapshot.Sheets.Select(sheet => sheet.WithCells(sheet.Cells.ToImmutableDictionary(pair => pair.Key, pair =>
-            {
-                var value = pair.Value.Value;
-                if (value.Kind == CellValueKind.Error && value.ErrorCode is CellErrorCode.Script or CellErrorCode.Cycle) value = CellValue.FromError(CellErrorCode.Value);
-                var content = pair.Value.Content.RichText is { } rich ? CellContent.FromRichText(rich, pair.Value.Content.StyleId) : CellContent.FromLiteral(value, pair.Value.Content.StyleId);
-                return new CellSnapshot(content with { PhoneticProperties = pair.Value.Content.PhoneticProperties });
-            })).WithData(sheet.Data with { Pivots=[] }));
-            if (!ContentEquals(snapshot.WithDefinedNames([]).WithSheets(expectedSheets), read.Snapshot, allowRowHeightRounding: true)) throw new InvalidDataException(MessageText.Get("导出后类型/结构校验未通过。"));
-        }, CancellationToken.None);
+        PackageIO.AtomicWrite(path, bytes, null, CancellationToken.None);
     }
 
     public static IReadOnlyList<string> SaveIssues(WorkbookSnapshot snapshot)

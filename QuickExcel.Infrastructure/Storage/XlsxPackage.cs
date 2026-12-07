@@ -25,7 +25,17 @@ internal sealed class XlsxPackage
     public FileReadBudget Budget { get; }
     public CompatibilityIssueCollection Issues { get; } = new();
 
-    public XlsxPackage(byte[] bytes, FileReadBudget budget, int maximumEntries = 2048)
+    private const int MaximumParts = 2048;
+
+    internal static byte[] ZipWorkbookParts(IReadOnlyDictionary<string, byte[]> parts)
+    {
+        if (parts.Count > MaximumParts || parts.Values.Any(bytes => bytes.Length > FileReadBudget.MaxFileBytes) ||
+            parts.Values.Sum(bytes => (long)bytes.Length) > FileReadBudget.MaxExpandedBytes)
+            throw new InvalidDataException("XLSX 部件数量或总容量超出限制。");
+        return Zip(parts);
+    }
+
+    public XlsxPackage(byte[] bytes, FileReadBudget budget, int maximumEntries = MaximumParts)
     {
         Budget = budget;
         Parts = Unzip(bytes, budget, maximumEntries);

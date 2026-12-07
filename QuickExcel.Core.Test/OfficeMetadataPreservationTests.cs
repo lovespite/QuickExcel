@@ -174,7 +174,8 @@ public sealed class OfficeMetadataPreservationTests : IDisposable
         var copy = new CopySheetCommand(id, "Copy", 0); session.Execute(copy);
         session.Execute(new RenameSheetCommand(id, "Renamed"));
         session.Execute(new ShiftAxisCommand(copy.Id, SheetAxis.Row, 0, 1));
-        var path = Path.Combine(_folder, "copied.xlsx"); _storage.Save(path, session.Snapshot);
+        var path = Path.Combine(_folder, "copied.xlsx");
+        var saved = _storage.SaveWithState(path, session.Snapshot, false, new(null));
         var reopened = _storage.Open(path);
         Assert.Empty(reopened.FileState!.CompatibilityIssues);
         Assert.Equal("Copy", reopened.Sheets[0].Name); Assert.Equal("Renamed", reopened.Sheets[1].Name);
@@ -183,6 +184,20 @@ public sealed class OfficeMetadataPreservationTests : IDisposable
         Assert.Null(Part(path, "xl/worksheets/sheet1.xml").Attribute(Xr + "uid"));
         Assert.NotNull(Part(path, "xl/worksheets/sheet2.xml").Attribute(Xr + "uid"));
         Assert.Equal(new CellRectangle(1, 0, 1, 0), reopened.Sheets[0].Data.IgnoredErrors[0].Range);
+
+        // Continue from the live IDs and the state returned by the first save.
+        using var continued = new DocumentSession(session.Snapshot.WithFileState(saved.FileState));
+        var added = new AddSheetCommand("Added");
+        continued.Execute(added);
+        continued.Execute(new ReorderSheetCommand(added.Id, 0));
+        continued.Execute(new SetCellsCommand([new(new(id, 0, 0), CellContent.FromLiteral(CellValue.FromText("edited twice")))]));
+        _storage.SaveWithState(path, continued.Snapshot, false, saved.Version);
+        var final = _storage.Open(path);
+        Assert.Equal(new[] { "Added", "Copy", "Renamed" }, final.Sheets.Select(s => s.Name));
+        Assert.Equal("edited twice", final.Sheets[2].GetCell(0, 0)!.Value.TextValue);
+        Assert.Null(Part(path, "xl/worksheets/sheet1.xml").Attribute(Xr + "uid"));
+        Assert.Null(Part(path, "xl/worksheets/sheet2.xml").Attribute(Xr + "uid"));
+        Assert.Equal("{00000000-0001-0000-0000-000000000000}", (string?)Part(path, "xl/worksheets/sheet3.xml").Attribute(Xr + "uid"));
     }
 
     [Fact]

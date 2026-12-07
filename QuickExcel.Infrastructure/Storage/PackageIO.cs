@@ -258,7 +258,7 @@ internal static class PackageIO
         return PathName(string.Join('/', pieces));
     }
 
-    public static void AtomicWrite(string path, byte[] bytes, Action<string> validate, CancellationToken cancellationToken, QuickExcel.Core.FileVersion? expected = null,
+    public static void AtomicWrite(string path, byte[] bytes, Action<string>? validate, CancellationToken cancellationToken, QuickExcel.Core.FileVersion? expected = null,
         Action<string, QuickExcel.Core.FileVersion?>? commit = null)
     {
         var fullPath = Path.GetFullPath(path);
@@ -268,7 +268,7 @@ internal static class PackageIO
             cancellationToken.ThrowIfCancellationRequested();
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             { stream.Write(bytes); stream.Flush(true); }
-            validate(temp);
+            validate?.Invoke(temp);
             cancellationToken.ThrowIfCancellationRequested();
             if (commit is not null) { commit(temp, expected); return; }
             if (expected is { Sha256: null })

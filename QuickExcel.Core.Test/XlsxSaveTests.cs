@@ -229,7 +229,9 @@ public sealed class XlsxSaveTests : IDisposable
         else File.WriteAllText(path, "external write");
         var bytes = File.Exists(path) ? File.ReadAllBytes(path) : null;
         using var doc = new WorkbookDocument(book, new(_storage, new UnusedCalculator())); doc.SetCell(0, 0, 0, "99");
+        var captured = doc.Snapshot;
         Assert.Throws<WorkbookFileConflictException>(() => doc.SaveChecked(path, version)); Assert.True(doc.IsDirty);
+        Assert.Same(captured, doc.Snapshot);
         Assert.Equal(bytes, File.Exists(path) ? File.ReadAllBytes(path) : null);
     }
 
@@ -342,7 +344,12 @@ public sealed class XlsxSaveTests : IDisposable
         // A custom code serializes as a custom format; a simultaneous nonzero built-in ID cannot round-trip.
         var conflictingStyle = new WorkbookSnapshot(book.DocumentId, 0, book.DateSystem, book.Sheets,
             styles: [new() { NumberFormatId = 14, NumberFormatCode = "0.000" }]);
-        Assert.Throws<InvalidDataException>(() => _storage.SaveChecked(path, conflictingStyle, false, FileVersions.Read(path)));
+        using var document = new WorkbookDocument(conflictingStyle, new(_storage, new UnusedCalculator()));
+        document.SetCell(0, 0, 0, "99");
+        var captured = document.Snapshot;
+        Assert.Throws<InvalidDataException>(() => document.SaveChecked(path, FileVersions.Read(path)));
+        Assert.Same(captured, document.Snapshot);
+        Assert.True(document.IsDirty);
         if (existing) Assert.Equal("previous file", File.ReadAllText(path)); else Assert.False(File.Exists(path));
         Assert.Equal(existing ? 1 : 0, Directory.GetFiles(_folder).Length);
     }

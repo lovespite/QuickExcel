@@ -68,6 +68,6 @@ internal static partial class XlsxCharts
         if (!changed) return original;
         parts["[Content_Types].xml"] = XmlBytes(new XDocument(types));
         budget.Check();
-        return Zip(parts);
+        return XlsxPackage.ZipWorkbookParts(parts);
     }
 }

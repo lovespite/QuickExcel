@@ -47,7 +47,7 @@ public sealed class PreservedXlsxSaveTests : IDisposable
     }
 
     [Fact]
-    public void ChangedCellInCertifiedWorkbookIsRebuiltAndReopened()
+    public void SaveAsWritesTheEditedCellAndPreservesTheSourceFile()
     {
         var path = PathOf("source");
         _storage.Save(path, Book(Sheet("Data", (0, 0, N(12)))));

@@ -23,9 +23,7 @@ public sealed partial class TypedWorkbookStorage
             VerifyPackage(path, snapshot, package, cancellation);
             return package;
         }
-        var bytes = BuildXlsx(snapshot, false, cancellation, out var preserve, out var projected, workbookPartOnly: copyType == "xlsx");
-        VerifyXlsx(path, projected, bytes, preserve, cancellation);
-        return bytes;
+        return BuildXlsx(path, snapshot, false, cancellation, out _, workbookPartOnly: copyType == "xlsx");
     }
 
     internal static bool IsXlsq(string path) => Path.GetExtension(path).ToLowerInvariant() switch

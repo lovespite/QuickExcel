@@ -13,6 +13,10 @@ internal sealed record TypedWorkbookRead(WorkbookSnapshot Snapshot, IReadOnlyLis
     IReadOnlyList<string> Issues, IReadOnlyList<CompatibilityDiagnostic> Diagnostics, bool HasWorkbookView, IReadOnlyList<PreservedFormula> PreservedFormulas,
     IReadOnlyList<PreservedCellAttachment> PreservedAttachments, bool IsStrict, XlsxOfficeMetadata.SourceHeaders OfficeMetadata);
 
+internal sealed record TypedWorkbookWrite(byte[] Bytes, IReadOnlyList<WorkbookPartBinding> Bindings,
+    XlsxOfficeMetadata.SourceHeaders OfficeMetadata, IReadOnlyList<CompatibilityDiagnostic> Diagnostics,
+    IReadOnlyList<PreservedCellAttachment> PreservedAttachments);
+
 internal static class TypedWorkbookXml
 {
     internal static readonly XNamespace Quick = "urn:quickexcel:cell-error:v2";
@@ -237,9 +241,7 @@ internal static class TypedWorkbookXml
                         if (!preserved && !syntaxParsed)
                         {
                             expression = importText.TrimStart('=');
-                            var external = System.Text.RegularExpressions.Regex.IsMatch(expression, @"(?:'[^']*\[[^\]]+\][^']*'|\[[^\]]+\][^!]+)!");
-                            var kind = external ? PreservedFormulaKind.ExternalReference : expression.Contains('[') ? PreservedFormulaKind.StructuredReference : PreservedFormulaKind.UnsupportedSyntax;
-                            preservedFormulas.Add(new(kind, path, Decode(Attr(definition, "name")), Reference(position), null, expression));
+                            preservedFormulas.Add(new(XlsxFormulaSaveState.SyntaxKind(expression), path, Decode(Attr(definition, "name")), Reference(position), null, expression));
                         }
                         cell = new(content,
                             new CellCalculation(parts.Value is null ? null : value, CalculationState.Stale, 0, 0, 0, blockedSpill: blockedSpill));
@@ -370,20 +372,7 @@ internal static class TypedWorkbookXml
         package.SetReadContext(workbookPart, null, "workbook/model");
         var snapshot = new WorkbookSnapshot(Guid.NewGuid(), 0, dateSystem, sheets, styles: styles, definedNames: names, activeSheetId: window.Active, window: window.Window, textCompatibilityVersion: textCompatibility);
         var preservedLocations = preservedFormulas.Select(f => (f.Part, f.Cell)).ToHashSet();
-        foreach (var name in snapshot.DefinedNames)
-            try { _ = QuickExcel.Formulas.FormulaBinding.Bind(new QuickExcel.Formulas.FunctionNode("SUM", [new QuickExcel.Formulas.NameNode(name.Name)]), snapshot, name.Scope ?? snapshot.Sheets[0].Id); }
-            catch (Exception ex) when (ex is FormatException or OverflowException)
-            { preservedFormulas.Add(new(PreservedFormulaKind.DefinedName, workbookPart, name.Scope is { } scope ? snapshot.GetSheet(scope).Name : "(工作簿)", name.Name, null, name.Formula)); }
-        foreach (var owner in snapshot.Sheets)
-        foreach (var table in owner.Data.Tables)
-        foreach (var (column, index) in table.Columns.Select((c, i) => (c, i)))
-        foreach (var (formula, row) in new[] { (column.CalculatedFormula, table.Range.Top + (table.HeaderRow ? 1 : 0)), (column.TotalsFormula, table.Range.Bottom) })
-        {
-            if (formula is null) continue;
-            try { _ = QuickExcel.Formulas.FormulaBinding.Bind(QuickExcel.Formulas.FormulaSyntax.Parse(formula), snapshot, owner.Id, new(row, table.Range.Left + index)); }
-            catch (Exception ex) when (ex is FormatException or OverflowException)
-            { preservedFormulas.Add(new(PreservedFormulaKind.StructuredReference, bindings[sheets.IndexOf(owner)].Part, owner.Name, table.Range.ToString(), table.Range.ToString(), formula)); }
-        }
+        XlsxFormulaSaveState.CheckDeclarations(snapshot, bindings, workbookPart, preservedFormulas, writing: false);
         // Names can hide unsupported syntax or circular/oversized binding behind an otherwise simple formula.
         foreach (var sheet in sheets)
         foreach (var (position, cell) in sheet.Cells)
@@ -398,15 +387,11 @@ internal static class TypedWorkbookXml
                 var parsed = QuickExcel.Formulas.FormulaSyntax.Parse(cell.Content.FormulaText);
                 if (rejectedNames.Count != 0 && QuickExcel.Formulas.FormulaSyntax.Walk(parsed).OfType<QuickExcel.Formulas.NameNode>().Any(n => rejectedNames.Contains(n.Name)))
                     throw new FormatException("公式引用了未建模的名称。");
-                var bound = QuickExcel.Formulas.FormulaBinding.Bind(parsed, snapshot, sheet.Id, position, cell.Content.DynamicArray);
-                if (!nativeDynamicLocations.Contains((part, address)) && bound is QuickExcel.Formulas.ReferenceNode
-                    { SourceExpression: QuickExcel.Formulas.FunctionNode { Name: "OFFSET" or "INDIRECT" } } reference &&
-                    QuickExcel.Formulas.ConditionalRanges.Shape(reference) != (1, 1))
-                    throw new FormatException("旧 OFFSET/INDIRECT 多格结果缺少动态数组标记，隐式交叉语义尚未建模；保留原公式和缓存。");
+                XlsxFormulaSaveState.BindCell(parsed, snapshot, sheet.Id, position, cell.Content.DynamicArray, nativeDynamicLocations.Contains((part, address)));
             }
             catch (Exception e) when (e is FormatException or OverflowException)
             {
-                preservedFormulas.Add(new(cell.Content.FormulaText.Contains('[') ? PreservedFormulaKind.StructuredReference : PreservedFormulaKind.UnsupportedSyntax, part, sheet.Name, address, null, cell.Content.FormulaText));
+                preservedFormulas.Add(XlsxFormulaSaveState.BindingFailure(part, sheet.Name, position, cell.Content.FormulaText));
             }
         }
         XlsxMetadata.Inspect(package, snapshot);
@@ -482,8 +467,23 @@ internal static class TypedWorkbookXml
     }
 
     public static byte[] Write(WorkbookSnapshot snapshot, bool valuesOnly, CancellationToken cancellationToken, bool recoveryOverlay = false,
-        bool rangeStylesInPackage = false)
+        bool rangeStylesInPackage = false) =>
+        WriteCore(snapshot, valuesOnly, cancellationToken, recoveryOverlay, rangeStylesInPackage, false, out _);
+
+    internal static TypedWorkbookWrite WriteWithMetadata(WorkbookSnapshot snapshot, CancellationToken cancellationToken)
     {
+        WriteCore(snapshot, false, cancellationToken, recoveryOverlay: false, rangeStylesInPackage: false,
+            captureMetadata: true, out var result);
+        return result!;
+    }
+
+    private static byte[] WriteCore(WorkbookSnapshot snapshot, bool valuesOnly, CancellationToken cancellationToken,
+        bool recoveryOverlay, bool rangeStylesInPackage, bool captureMetadata, out TypedWorkbookWrite? result)
+    {
+        result = null;
+        var headers = captureMetadata ? new Dictionary<string, XElement>(snapshot.Sheets.Length, StringComparer.Ordinal) : null;
+        var bindings = captureMetadata ? new List<WorkbookPartBinding>(snapshot.Sheets.Length) : null;
+        var threads = captureMetadata ? new XlsxThreadedComments.WrittenThreads() : null;
         if (!valuesOnly && snapshot.FileState?.FormulaReadOnly == true) throw new InvalidOperationException(MessageText.Get(WorkbookFileState.FormulaReadOnlyMessage));
         if (!valuesOnly && snapshot.Sheets.Any(s => s.Cells.Values.Any(c => c.Content.DynamicArray &&
             (c.Calculation is not { State: CalculationState.Fresh or CalculationState.Error } cache || cache.InputRevision != snapshot.Revision))))
@@ -506,6 +506,9 @@ internal static class TypedWorkbookXml
             allocation += sheet.Data.Tables.Sum(t => 2048L + t.Style.Elements.Length * 512L + t.Columns.Sum(c => 512L + 8L * (c.Name.Length + (c.CalculatedFormula?.Length ?? 0) + (c.TotalsFormula?.Length ?? 0) + (c.TotalsLabel?.Length ?? 0))));
             allocation += sheet.Data.Validations.Sum(v => v.EstimatedBytes * 4);
             allocation += sheet.Data.ConditionalFormats.Sum(v => v.EstimatedBytes * 4);
+            // A name or sheet edit can invalidate a rule after it was originally created.
+            foreach (var rule in sheet.Data.Validations) rule.ValidateBinding(snapshot, sheet.Id);
+            foreach (var rule in sheet.Data.ConditionalFormats) rule.ValidateBinding(snapshot, sheet.Id);
             foreach (var sort in sheet.Data.Tables.Select(t => t.Sort).Append(sheet.Data.Sort).OfType<WorksheetSortState>())
                 allocation += sort.Keys.Sum(k => 1024L + k.CustomOrder.Sum(v => (long)v.Length) * 8L);
             foreach (var cell in sheet.Cells.Values)
@@ -596,8 +599,10 @@ internal static class TypedWorkbookXml
             cancellationToken.ThrowIfCancellationRequested();
             var sheet = snapshot.Sheets[i];
             var path = $"xl/worksheets/sheet{i + 1}.xml";
-            sheets.Add(new XElement(Main + "sheet", new XAttribute("name", Encode(sheet.Name)), new XAttribute("sheetId", i + 1), new XAttribute(Rel + "id", $"sheet{i + 1}"),
-                sheet.Visibility == SheetVisibility.Visible ? null : new XAttribute("state", sheet.Visibility == SheetVisibility.Hidden ? "hidden" : "veryHidden")));
+            var definition = new XElement(Main + "sheet", new XAttribute("name", Encode(sheet.Name)), new XAttribute("sheetId", i + 1), new XAttribute(Rel + "id", $"sheet{i + 1}"),
+                sheet.Visibility == SheetVisibility.Visible ? null : new XAttribute("state", sheet.Visibility == SheetVisibility.Hidden ? "hidden" : "veryHidden"));
+            sheets.Add(definition);
+            bindings?.Add(new((string)definition.Attribute("sheetId")!, path));
             rels.Add(Relationship($"sheet{i + 1}", "worksheet", $"worksheets/sheet{i + 1}.xml"));
             Override(path, SheetType);
             var root = new XElement(Main + "worksheet", new XAttribute(XNamespace.Xmlns + "r", Rel));
@@ -680,6 +685,7 @@ internal static class TypedWorkbookXml
             root.Add(filterExtensions);
             XlsxConditionalFormatting.WriteExtensions(sheet, root);
             officeMetadata.WriteSheet(sheet, root, stylePackage.Theme is not null);
+            headers?.Add(path, XlsxOfficeMetadata.SourceHeaders.ProjectSheet(root));
             // Write each row once, directly into this part. Keep all other worksheet
             // components in schema order, sharing the root's namespace declarations.
             var outputSheet = new XStreamingElement(root.Name, root.Attributes(), root.Elements().Select(e =>
@@ -707,14 +713,21 @@ internal static class TypedWorkbookXml
         }
         workbook.Add(new XElement(Main + "calcPr", new XAttribute("fullCalcOnLoad", 1)));
         if (!valuesOnly) XlsxPivots.Write(snapshot,parts,workbook,rels,types,cancellationToken);
-        XlsxThreadedComments.Write(snapshot, parts, rels, types, cancellationToken);
+        XlsxThreadedComments.Write(snapshot, parts, rels, types, cancellationToken, threads);
         workbook.Add(XlsxTextCompatibility.Write(snapshot));
         officeMetadata.WriteWorkbook(workbook, snapshot.TextCompatibilityVersion);
         parts["xl/workbook.xml"] = XmlBytes(new XDocument(workbook));
         parts["xl/_rels/workbook.xml.rels"] = XmlBytes(new XDocument(rels));
         parts["[Content_Types].xml"] = XmlBytes(new XDocument(types));
         XlsxStrict.PreserveVariant(snapshot, parts, cancellationToken);
-        return Zip(parts);
+        var bytes = ZipWorkbookParts(parts);
+        if (headers is not null)
+        {
+            // Like the reader, keep the normalized names even when the physical ZIP is Strict.
+            var source = new XlsxOfficeMetadata.SourceHeaders(workbook, snapshot.TextCompatibilityVersion, officeMetadata.IsStrict, headers);
+            result = new(bytes, bindings!, source, threads!.Diagnostics, threads.Attachments);
+        }
+        return bytes;
     }
 
     // Excel's calculation chain is a disposable ordering hint. The writer emits fullCalcOnLoad.

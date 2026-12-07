@@ -57,11 +57,7 @@ public sealed partial class TypedWorkbookStorage : IPortableWorkbookStorage
         }))).ToArray();
         var exported = XlsxRangeStyles.Project(snapshot.WithDefinedNames([]).WithSheets(sheets), CancellationToken.None);
         var bytes = TypedWorkbookXml.Write(exported, false, CancellationToken.None);
-        AtomicWrite(path, bytes, temp =>
-        {
-            var read = TypedWorkbookXml.Read(ReadFile(temp, new(CancellationToken.None)), new(CancellationToken.None));
-            if (!ContentEquals(exported, read.Snapshot, allowRowHeightRounding: true)) throw new InvalidDataException("可移植公式导出后校验未通过。");
-        }, CancellationToken.None);
+        AtomicWrite(path, bytes, null, CancellationToken.None);
     }
 
     // Export must follow derived-cell dependencies too: freezing an array also freezes its

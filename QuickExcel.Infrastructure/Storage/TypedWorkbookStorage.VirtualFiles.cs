@@ -84,9 +84,11 @@ public sealed partial class TypedWorkbookStorage
         if (snapshot.FileState?.RequiresMigration == true)
         {
             var stateInfo = imported.FileState!;
-            imported = imported.WithFileState(new(snapshot.FileState.SourcePath, 1, stateInfo.OriginalWorkbook, stateInfo.OriginalModel,
+            var migrated = new WorkbookFileState(snapshot.FileState.SourcePath, 1, stateInfo.OriginalWorkbook, stateInfo.OriginalModel,
                 stateInfo.SheetParts, stateInfo.CompatibilityIssues, stateInfo.ManifestJson, stateInfo.StateJson,
-                stateInfo.CompatibilityDiagnostics, stateInfo.PreservedFormulas));
+                stateInfo.CompatibilityDiagnostics, stateInfo.PreservedFormulas, stateInfo.PreservedAttachments);
+            XlsxOfficeMetadata.Rebind(migrated, stateInfo);
+            imported = imported.WithFileState(migrated);
         }
         // A raw replacement must not silently flatten rich text or discard preserved attachments/content.
         if (!original.Entries["//xlsq/workbook.xlsx"].Data.SequenceEqual(parts["workbook.xlsx"]))

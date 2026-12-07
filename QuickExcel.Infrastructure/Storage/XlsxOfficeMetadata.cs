@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Xml.Linq;
 using QuickExcel.Domain;
 using static QuickExcel.Storage.PackageIO;
@@ -11,31 +12,47 @@ namespace QuickExcel.Storage;
 /// identifiers and producer metadata are copied only from the matching original workbook/sheet.</summary>
 internal static class XlsxOfficeMetadata
 {
-    // Only the storage reader can associate a projection with a file state. A new state
-    // constructed by another caller (even for the same path) must inspect its own bytes.
-    private static readonly ConditionalWeakTable<WorkbookFileState, SourceHeaders> Headers = new();
-    internal static void Remember(WorkbookFileState state, SourceHeaders source) => Headers.Add(state, source);
+    // The reader and writer capture these fragments from the corresponding package.
+    // A state constructed by another caller must inspect its own bytes.
+    private sealed record Registration(SourceHeaders Headers, byte[] Digest);
+    private static readonly ConditionalWeakTable<WorkbookFileState, Registration> Registrations = new();
+
+    internal static void Remember(WorkbookFileState state, SourceHeaders source) =>
+        Registrations.Add(state, new(source, SHA256.HashData(state.OriginalWorkbook.AsSpan())));
+
+    internal static bool HasOriginalBytes(WorkbookFileState state, ReadOnlySpan<byte> candidate) =>
+        Registrations.TryGetValue(state, out var registration) && SHA256.HashData(candidate).AsSpan().SequenceEqual(registration.Digest);
+
     internal static void Rebind(WorkbookFileState saved, WorkbookFileState verified)
     {
-        if (Headers.TryGetValue(verified, out var source)) Remember(saved, source);
+        if (Registrations.TryGetValue(verified, out var registration) && saved.OriginalWorkbook == verified.OriginalWorkbook)
+            Registrations.Add(saved, registration);
     }
+    // ChartEx repair updates chart parts and retains the workbook and worksheet headers.
+    internal static void RememberRewritten(WorkbookFileState state, WorkbookFileState source)
+    {
+        if (Registrations.TryGetValue(source, out var registration)) Remember(state, registration.Headers);
+    }
+    private static SourceHeaders? GetHeaders(WorkbookFileState state) =>
+        Registrations.TryGetValue(state, out var registration) ? registration.Headers : null;
     internal static bool? KnownStrict(WorkbookFileState state) =>
-        Headers.TryGetValue(state, out var source) ? source.IsStrict : null;
+        GetHeaders(state)?.IsStrict;
 
-    internal sealed class SourceHeaders(XElement workbook, int textVersion, bool isStrict)
+    internal sealed class SourceHeaders(XElement workbook, int textVersion, bool isStrict, Dictionary<string, XElement>? sheetHeaders = null)
     {
         // These detached fragments contain no worksheet rows, defined names, or package references.
-        private readonly Dictionary<string, XElement> _sheets = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, XElement> _sheets = sheetHeaders ?? new(StringComparer.Ordinal);
         internal XElement Workbook { get; } = ProjectWorkbook(workbook, textVersion);
         internal bool IsStrict { get; } = isStrict;
         internal XElement Sheet(string part) => _sheets[part];
-        internal void CaptureSheet(string part, XElement sheet)
+        internal void CaptureSheet(string part, XElement sheet) => _sheets.Add(part, ProjectSheet(sheet));
+        internal static XElement ProjectSheet(XElement sheet)
         {
             var header = new XElement(sheet.Name, sheet.Attributes().Where(a => a.IsNamespaceDeclaration ||
                 a.Name == Mc + "Ignorable" || a.Name == Revision + "uid"));
             if (sheet.Element(Main + "sheetPr")?.Element(Main + "tabColor") is { } color && Scalar(color, "theme") && color.Attribute("theme") is not null)
                 header.Add(new XElement(Main + "sheetPr", new XElement(color)));
-            _sheets.Add(part, header);
+            return header;
         }
 
         private static XElement ProjectWorkbook(XElement source, int textVersion)
@@ -270,11 +287,13 @@ internal static class XlsxOfficeMetadata
         private readonly SourceHeaders? _headers;
         private readonly XlsxPackage? _source;
         private readonly XElement? _workbook;
+        internal bool IsStrict => _headers?.IsStrict ?? _source?.IsStrict ?? false;
         internal Writer(WorkbookSnapshot snapshot, CancellationToken token)
         {
             _state = snapshot.FileState;
             if (_state is null) return;
-            if (Headers.TryGetValue(_state, out _headers))
+            _headers = GetHeaders(_state);
+            if (_headers is not null)
             {
                 _workbook = _headers.Workbook;
                 return;

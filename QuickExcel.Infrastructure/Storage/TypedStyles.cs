@@ -147,6 +147,8 @@ internal static class TypedStyles
         {
             var style = styles[index];
             if (style.NumberFormatId is < 0 or >= 164) throw new InvalidDataException("自定义数字格式必须提供格式代码。");
+            if (style.NumberFormatId != 0 && style.NumberFormatCode is not null)
+                throw new InvalidDataException("内置数字格式编号与自定义格式代码不能同时设置。");
             var numFmtId = style.NumberFormatCode is null ? style.NumberFormatId : 164 + index;
             if (style.NumberFormatCode is not null) formats.Add(new XElement(Main + "numFmt", new XAttribute("numFmtId", numFmtId), new XAttribute("formatCode", Encode(style.NumberFormatCode))));
             XElement? Val(string tag, object? value) => value is null ? null : new XElement(Main + tag, new XAttribute("val", value));

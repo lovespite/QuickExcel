@@ -64,6 +64,29 @@ public sealed class PreservedFormulaTests : IDisposable
     }
 
     [Fact]
+    public void SavingNewUnsupportedFormulasAttachesTheSameRestrictionsAsOpeningTheFile()
+    {
+        var path = PathFor("new.xlsx");
+        var dynamicFormula = new CellSnapshot(CellContent.FromFormula("=IFERROR(SEQUENCE(1),UNKNOWNFUNCTION())"),
+            new(CellValue.FromNumber(1), CalculationState.Fresh, 0, 0, 0));
+        var book = Book(Sheet("Data", (0, 0, F("=SUM(MissingTable[Value])", 7)),
+            (1, 0, F("='[External.xlsx]Data'!A1+", 3)), (2, 0, dynamicFormula), (3, 0, F("=OFFSET(B1,0,0,2,1)", 3))))
+            .WithDefinedNames([new("LoopName", "=LoopName")]);
+        using var document = new WorkbookDocument(book, new(_storage, new WorkbookCalculator(new NoScripts())));
+        document.SaveChecked(path, new(null));
+        var saved = document.Snapshot.FileState!;
+        Assert.True(saved.FormulaReadOnly);
+        Assert.Contains(saved.PreservedFormulas, p => p.Cell == "A1" && p.Kind == PreservedFormulaKind.StructuredReference);
+        Assert.Contains(saved.PreservedFormulas, p => p.Cell == "A2" && p.Kind == PreservedFormulaKind.ExternalReference);
+        Assert.Contains(saved.PreservedFormulas, p => p.Cell == "A3" && p.Kind == PreservedFormulaKind.DynamicArray && p.HasCompleteCache);
+        Assert.Contains(saved.PreservedFormulas, p => p.Cell == "A4" && p.Kind == PreservedFormulaKind.UnsupportedSyntax);
+        Assert.Contains(saved.PreservedFormulas, p => p.Cell == "LoopName" && p.Kind == PreservedFormulaKind.DefinedName);
+        var reopened = _storage.Open(path).FileState!;
+        Assert.Equal(reopened.PreservedFormulas.OrderBy(f => f.Cell), saved.PreservedFormulas.OrderBy(f => f.Cell));
+        Assert.Throws<InvalidOperationException>(() => document.SetCell(0, 0, 0, "changed"));
+    }
+
+    [Fact]
     public void MalformedExternalReferenceKeepsItsOriginalSourceAndLocation()
     {
         var path = Source("unknown");

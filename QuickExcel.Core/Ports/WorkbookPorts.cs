@@ -19,7 +19,7 @@ public interface IWorkbookStorageOptions : IWorkbookStorage
 /// <summary>A null digest means the destination must still be absent.</summary>
 public sealed record FileVersion(string? Sha256);
 public sealed record WorkbookSaveResult(FileVersion Version, WorkbookFileState FileState);
-/// <summary>Returns the committed package's verified provenance without reopening a mutable destination.</summary>
+/// <summary>Returns the committed package's file state for binding to the saved document revision.</summary>
 public interface IWorkbookSaveStateStorage : IVersionedWorkbookStorage
 {
     WorkbookSaveResult SaveWithState(string path, WorkbookSnapshot snapshot, bool discardUnsupported,

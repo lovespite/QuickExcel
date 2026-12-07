@@ -19,6 +19,25 @@ internal static partial class XlsxThreadedComments
     {
         internal System.Collections.Immutable.ImmutableArray<WorksheetComment> Models { get; init; } = [];
     }
+    internal sealed class WrittenThreads
+    {
+        internal List<CompatibilityDiagnostic> Diagnostics { get; } = [];
+        internal List<PreservedCellAttachment> Attachments { get; } = [];
+
+        internal void Add(string path, string sheetName, IReadOnlyCollection<CellPosition> roots)
+        {
+            AddAttachments(Attachments, sheetName, roots);
+            if (Diagnostics.Count < 128) Diagnostics.Add(PreservedNotice(path, sheetName));
+        }
+    }
+    private static void AddAttachments(List<PreservedCellAttachment> attachments, string sheetName, IReadOnlyCollection<CellPosition> roots)
+    {
+        if (attachments.Count + roots.Count > 4096) throw new InvalidDataException("工作簿线程评论锚点超过 4096。");
+        attachments.AddRange(roots.Select(p => new PreservedCellAttachment(ExtendedObjectSafety.ThreadedComments, sheetName, p)));
+    }
+    private static CompatibilityDiagnostic PreservedNotice(string path, string sheetName) => new(
+        "xlsx.threaded-comments-preserved", CompatibilityKind.PreservedOnly, ExtendedObjectSafety.ThreadedComments,
+        "纯文本线程评论、回复及作者关联已建模；含旧版显示副本的讨论只读原位保留，不发送通知，不支持移动或复制。", path, sheetName);
     private static bool Attributes(XElement e, params XName[] names) => e.Attributes().All(a => a.IsNamespaceDeclaration || names.Contains(a.Name));
     private static Guid Identity(XAttribute? a) => Guid.TryParse(a?.Value, out var id) && id != Guid.Empty ? id : throw new InvalidDataException("线程评论标识无效。");
 
@@ -80,10 +99,8 @@ internal static partial class XlsxThreadedComments
             if (matches.Count != roots.Count) return Unsupported("缺少完整旧版显示副本。");
             fallback = package.BinaryPart(legacy);
         }
-        if (package.PreservedAttachments.Count + roots.Count > 4096) throw new InvalidDataException("工作簿线程评论锚点超过 4096。");
-        package.PreservedAttachments.AddRange(roots.Keys.Select(p => new PreservedCellAttachment(ExtendedObjectSafety.ThreadedComments, sheetName, p)));
-        package.Notice(new("xlsx.threaded-comments-preserved", CompatibilityKind.PreservedOnly, ExtendedObjectSafety.ThreadedComments,
-            "纯文本线程评论、回复及作者关联已建模；含旧版显示副本的讨论只读原位保留，不发送通知，不支持移动或复制。", path, sheetName));
+        AddAttachments(package.PreservedAttachments, sheetName, roots.Keys);
+        package.Notice(PreservedNotice(path, sheetName));
         var authorsById = people.Elements().ToDictionary(p => Identity(p.Attribute("id")));
         var models = comments.Elements().Select(c =>
         {
@@ -96,9 +113,10 @@ internal static partial class XlsxThreadedComments
         return new(package.BinaryPart(path), package.BinaryPart(persons), fallback, roots.Keys.ToArray()) { Models = [.. models] };
     }
 
-    internal static void Write(WorkbookSnapshot snapshot, Dictionary<string, byte[]> parts, XElement workbookRelationships, XElement types, CancellationToken cancellationToken)
+    internal static void Write(WorkbookSnapshot snapshot, Dictionary<string, byte[]> parts, XElement workbookRelationships, XElement types,
+        CancellationToken cancellationToken, WrittenThreads? written = null)
     {
-        if (CommentsChanged(snapshot)) { WriteModeled(snapshot, parts, workbookRelationships, types, cancellationToken); return; }
+        if (CommentsChanged(snapshot)) { WriteModeled(snapshot, parts, workbookRelationships, types, cancellationToken, written); return; }
         if (snapshot.FileState is not { } source || !source.PreservedAttachments.Any(a => a.Feature == ExtendedObjectSafety.ThreadedComments)) return;
         ExtendedObjectSafety.ValidateRetention(snapshot);
         var package = new XlsxPackage(source.OriginalWorkbook.ToArray(), new(cancellationToken)); var workbook = package.RelatedByType("", "officeDocument", true)!; var personsWritten = false;
@@ -115,7 +133,9 @@ internal static partial class XlsxThreadedComments
                 Part("xl/persons/person.xml", PersonType, bundle.Persons);
                 workbookRelationships.Add(new XElement(PackageRel + "Relationship", new XAttribute("Id", "threadPersons"), new XAttribute("Type", PersonRelation), new XAttribute("Target", "persons/person.xml"))); personsWritten = true;
             }
-            var index = i + 1; Part($"xl/threadedComments/threadedComment{index}.xml", ThreadType, bundle.Threads);
+            var index = i + 1; var threadPath = $"xl/threadedComments/threadedComment{index}.xml";
+            Part(threadPath, ThreadType, bundle.Threads);
+            written?.Add(threadPath, snapshot.Sheets[i].Name, bundle.Positions);
             var relationPath = $"xl/worksheets/_rels/sheet{index}.xml.rels";
             var relations = parts.TryGetValue(relationPath, out var bytes) ? Xml(bytes, new(cancellationToken)) : new XDocument(new XElement(PackageRel + "Relationships"));
             relations.Root!.Add(new XElement(PackageRel + "Relationship", new XAttribute("Id", "threadedComments"), new XAttribute("Type", ThreadRelation), new XAttribute("Target", $"../threadedComments/threadedComment{index}.xml"))); parts[relationPath] = XmlBytes(relations);
