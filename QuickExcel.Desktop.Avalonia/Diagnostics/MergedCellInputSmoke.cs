@@ -1,14 +1,65 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Threading;
 using QuickExcel.Core;
 using QuickExcel.Domain;
 using QuickExcel.Presentation;
+using QuickExcel.Storage;
 
 namespace QuickExcel.Desktop.Avalonia;
 
 public sealed partial class MainWindow
 {
+    private async Task CheckOpenedMergedSelectionAsync(string directory, Action<bool, string> check)
+    {
+        var active = new CellPosition(15, 4);
+        var view = new WorksheetView
+        {
+            FrozenRows = 5, PaneTopLeftCell = new(11, 0), Zoom = 90, ActivePane = SheetPane.BottomLeft,
+            TopLeft = SheetSelection.At(new(4, 0)), BottomLeft = new(active, CellRectangle.Parse("E1:E200000"))
+        };
+        var sheet = new WorksheetSnapshot(SheetId.New(), "流程根因洞察",
+            [new(active, new(CellInput.Parse("活动格")))], mergedCells: ["A1:L1", "A15:L15"], view: view);
+        var path = Path.Combine(directory, "merged-selection.xlsx");
+        new TypedWorkbookStorage().Save(path, new WorkbookSnapshot(Guid.NewGuid(), 0, ExcelDateSystem.Windows1900,
+            [new(SheetId.New(), "First"), sheet], activeSheetId: sheet.Id));
+        await OpenPathAsync(path);
+
+        bool Restored() => _grid.Sheet.Name == sheet.Name && _grid.Current == active && _address.Text == "E16" &&
+            _formula.Text == "活动格" && _grid.SelectionRanges.SequenceEqual([new GridRange(0, 0, 199_999, 11)]) && !Document.IsDirty;
+        check(Restored(), "Opening E1:E200000 across merged titles selects A1:L200000 with E16 active");
+        var request = Document.Session.BeginConsole("workbook.getSelectedRange().getAddress()");
+        check(request.Model!.Selection.SequenceEqual([CellRectangle.Parse("A1:L200000")]),
+            "Scripts see the same selection as the grid immediately after opening");
+        Document.Session.CommitAction(request, new(request.OperationId, request.Stamp.InputRevision, request.Name!, [], []));
+
+        async Task SwitchAwayAndBack()
+        {
+            _sheets.SelectedIndex = 0;
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            check(_grid.Sheet.Name == "First", "Switching tabs binds the other sheet");
+            _sheets.SelectedIndex = 1;
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        }
+        await SwitchAwayAndBack();
+        check(Restored(), "Returning to the worksheet restores its merged range and active cell");
+
+        var canvas = (Canvas)((global::Avalonia.Controls.Grid)_grid.Content!).Children[0];
+        var header = new Point(_grid.GetCellBounds(active)!.Value.Center.X, _grid.CellViewportBounds.Top / 2);
+        var point = canvas.TranslatePoint(header, this)!.Value;
+        using var pointer = new Pointer(128, PointerType.Mouse, true);
+        canvas.RaiseEvent(new PointerPressedEventArgs(canvas, pointer, this, point, 1,
+            new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, 1));
+        canvas.RaiseEvent(new PointerReleasedEventArgs(canvas, pointer, this, point, 2,
+            new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+        var column = new GridRange(0, 4, WorkbookLimits.MaxRows - 1, 4) { WholeAxis = SheetAxis.Column };
+        bool SelectedE() => _grid.Current == active && _grid.SelectionRanges.SequenceEqual([column]);
+        check(SelectedE(), "Clicking column E selects just E with E16 active despite the merged titles");
+        await SwitchAwayAndBack();
+        check(SelectedE(), "Switching tabs retains the explicit column E header selection and E16");
+    }
+
     private async Task RunMergedCellInputChecksAsync(Action<bool, string> check)
     {
         var canvas = (Canvas)((global::Avalonia.Controls.Grid)_grid.Content!).Children[0];

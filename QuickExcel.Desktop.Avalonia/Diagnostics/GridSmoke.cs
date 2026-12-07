@@ -39,6 +39,7 @@ public sealed partial class MainWindow
         try
         {
             _clipboard = new MemoryClipboard(); ShowBook();
+            await CheckOpenedMergedSelectionAsync(directory, Check);
             var id = SheetId.New();
             var cells = new Dictionary<CellPosition, CellSnapshot>
             {

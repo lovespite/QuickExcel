@@ -85,12 +85,14 @@ public sealed partial class MainWindow
             await History(false);
 
             // Explicit multi-axis selections still determine the insertion count and location.
-            _grid.SelectRange(row ? new(2, 0, 3, WorkbookLimits.MaxColumns - 1) : new(0, 2, WorkbookLimits.MaxRows - 1, 3), new(2, 2));
+            var pair = row ? new GridRange(2, 0, 3, WorkbookLimits.MaxColumns - 1) : new(0, 2, WorkbookLimits.MaxRows - 1, 3);
+            _grid.SelectRange(pair with { WholeAxis = axis }, new(2, 2));
             await ShiftAxisAsync(axis, false);
             check(Document.Snapshot.Sheets[0].MergedCells.Single() == (row ? "B2:D6" : "B2:F4") &&
                 Document.GetCellInput(0, row ? 10 : 8, row ? 8 : 10) == "相邻数据", "Explicit two-axis selection inserts exactly two at its selected boundary");
             await History(false);
-            _grid.SelectRange(row ? new(1, 0, 1, WorkbookLimits.MaxColumns - 1) : new(0, 1, WorkbookLimits.MaxRows - 1, 1), new(1, 1));
+            var single = row ? new GridRange(1, 0, 1, WorkbookLimits.MaxColumns - 1) : new(0, 1, WorkbookLimits.MaxRows - 1, 1);
+            _grid.SelectRange(single with { WholeAxis = axis }, new(1, 1));
             await ShiftAxisAsync(axis, false);
             check(Document.Snapshot.Sheets[0].MergedCells.Single() == (row ? "B3:D5" : "C2:E4"), "Header insertion at the merge's outer edge shifts the whole merge");
         }

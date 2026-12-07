@@ -11,8 +11,7 @@ public sealed partial class MainWindow
     {
         _grid.SelectionChanged += () =>
         {
-            if (!_synchronizing && !_windowClosed)
-                Document.Session.UpdateScriptSelection(Document.Snapshot.ActiveSheetId, _grid.Current, _grid.SelectionRanges.Take(64).Select(Rectangle));
+            if (!_synchronizing && !_windowClosed) UpdateScriptSelection();
         };
         _grid.CellClicked += () => QueueCellEvent("cell.click");
         _grid.DraftStarted += () => QueueCellEvent("cell.edit");
@@ -26,6 +25,11 @@ public sealed partial class MainWindow
         };
         Closed += (_, _) => _eventTimer.Stop();
         _eventTimer.Start();
+    }
+    private void UpdateScriptSelection()
+    {
+        if (_grid.SelectionRanges is { Count: > 0 } ranges)
+            Document.Session.UpdateScriptSelection(Document.Snapshot.ActiveSheetId, _grid.Current, ranges.Take(64).Select(Rectangle));
     }
     private void QueueCellEvent(string name, SheetId? sheet = null, CellPosition? cell = null)
     {

@@ -49,7 +49,7 @@ public sealed partial class WorkbookGrid
         if (!Commit() || !(BeforeSelection?.Invoke() ?? true)) return;
         ClearDrawingObjectSelection();
         _selectionAxis = captured.Length == 1 ? captured[0].WholeAxis : null;
-        _selection.Set(captured.Select(r => ExpandSelection(new(r.Top, r.Left, r.Bottom, r.Right))));
+        _selection.Set(captured.Select(ExpandSelection));
         _current = current; _anchor = current; IncludeSelectionExtent(); _overlay.InvalidateVisual(); PrepareEditor(false); SelectionChanged?.Invoke();
     }
     private bool CanSelectRanges(IReadOnlyList<GridRange> ranges, CellPosition current)

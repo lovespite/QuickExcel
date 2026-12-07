@@ -62,6 +62,7 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
     public WorksheetSnapshot Sheet => _snapshot!.Sheets[_sheetIndex];
     public IReadOnlyList<CellPosition> Selection => _selection.Select(c => new CellPosition(c.Row!.Value, c.Column!.Value)).ToArray();
     private SheetAxis? _selectionAxis;
+    private readonly Dictionary<SheetId, GridRange> _headerSelections = [];
     public IReadOnlyList<GridRange> SelectionRanges => _selection.Ranges.Select(r => new GridRange(r.Top, r.Left, r.Bottom, r.Right)
     {
         WholeAxis = _selectionAxis
@@ -107,6 +108,14 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
     public void Bind(WorkbookSnapshot snapshot, int sheetIndex, int rows, int columns) => Bind(snapshot, sheetIndex, rows, columns, snapshot.DocumentId);
     public void Bind(WorkbookSnapshot snapshot, int sheetIndex, int rows, int columns, Guid sessionId, bool readOnly = false)
     {
+        // Header gestures carry session-only intent. An XLSX sqref is a finite rectangle,
+        // even when its last row or column happens to equal the QuickExcel grid limit.
+        if (_scrollSession != sessionId) _headerSelections.Clear();
+        else if (_snapshot is not null)
+        {
+            if (_selectionAxis.HasValue && SelectionRanges is [var header]) _headerSelections[Sheet.Id] = header;
+            else _headerSelections.Remove(Sheet.Id);
+        }
         IsReadOnly = readOnly;
         SetFormulaAuditArrows(null);
         HighlightReferences([]);
@@ -115,9 +124,14 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
         _selectionAxis = null;
         BindScrollExtent(sessionId);
         Configure(rows, columns); _rows.ScrollTo(0, ViewHeight); _columns.ScrollTo(0, ViewWidth);
-        SelectCore(Sheet.View.ActiveCell, false, false);
-        if (Sheet.View.Selection is { } selection)
-            _selection.Set(ExpandSelection(new(selection.Range.Top, selection.Range.Left, selection.Range.Bottom, selection.Range.Right)));
+        GridRange? restoredRange = null;
+        if (Sheet.View.Selection is { Range: var area })
+        {
+            var range = new GridRange(area.Top, area.Left, area.Bottom, area.Right);
+            restoredRange = _headerSelections.TryGetValue(Sheet.Id, out var header) && (header with { WholeAxis = null }) == range
+                ? header : range;
+        }
+        SelectCore(Sheet.View.ActiveCell, false, false, restoredRange);
         IncludeSelectionExtent();
         _pendingScrollCell = Sheet.View.HasFreeze ? Sheet.View.PaneTopLeftCell : Sheet.View.TopLeftCell;
         RestoreScrollViewport();
@@ -162,18 +176,25 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
     }
     public void Select(CellPosition position, bool extend = false)
     { if (Commit() && (BeforeSelection?.Invoke() ?? true)) SelectCore(position, extend, true); }
-    private void SelectCore(CellPosition position, bool extend, bool focus)
+    private void SelectCore(CellPosition position, bool extend, bool focus, GridRange? restoredRange = null)
     {
         ClearDrawingObjectSelection();
+        if (restoredRange is { } saved)
+        {
+            _selectionAxis = saved.WholeAxis;
+            _selection.Set(ExpandSelection(saved));
+        }
         var row = _rows.NearestVisible(position.Row); var col = _columns.NearestVisible(position.Column);
         if (row < 0 || col < 0) return;
-        var anchor = CellAnchor(new(row, col));
+        var anchor = restoredRange?.WholeAxis is null ? CellAnchor(new(row, col)) : new CellPosition(row, col);
         if (!ProtectionSafety.CanSelect(_snapshot!, Sheet, anchor.Row, anchor.Column)) return;
-        _selectionAxis = null;
         _current = anchor;
         if (!extend) _anchor = _current;
-        var range = GridRange.Between(_anchor, _current);
-        _selection.Set(GridMergedSelection.Expand(new(range.Top, range.Left, range.Bottom, range.Right), _merges));
+        if (restoredRange is null)
+        {
+            _selectionAxis = null;
+            _selection.Set(ExpandSelection(GridRange.Between(_anchor, _current)));
+        }
         IncludeSelectionExtent();
         var offsets = (_rows.Offset, _columns.Offset);
         _rows.EnsureVisible(_current.Row, ViewHeight); _columns.EnsureVisible(_current.Column, ViewWidth);
@@ -187,13 +208,14 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
         if (!Commit() || !(BeforeSelection?.Invoke() ?? true)) return;
         ClearDrawingObjectSelection();
         _selectionAxis = range.WholeAxis;
-        _selection.Set(ExpandSelection(new(range.Top, range.Left, range.Bottom, range.Right)));
+        _selection.Set(ExpandSelection(range));
         _current = current; _anchor = new(range.Top, range.Left); IncludeSelectionExtent(); _overlay.InvalidateVisual(); PrepareEditor(false); SelectionChanged?.Invoke();
     }
-    private GridCellRange ExpandSelection(GridCellRange range) =>
-        // Whole-axis selections retain their explicit header boundaries, just like header drags.
-        range.Left == 0 && range.Right == _columns.Count - 1 || range.Top == 0 && range.Bottom == _rows.Count - 1
-            ? range : GridMergedSelection.Expand(range, _merges);
+    private GridCellRange ExpandSelection(GridRange range)
+    {
+        var cells = new GridCellRange(range.Top, range.Left, range.Bottom, range.Right);
+        return range.WholeAxis.HasValue ? cells : GridMergedSelection.Expand(cells, _merges);
+    }
     public bool Commit()
     {
         var task = CommitAsync();

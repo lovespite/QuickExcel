@@ -119,8 +119,9 @@ public sealed partial class MainWindow
         var first = axis == SheetAxis.Row ? range.Top : range.Left;
         if (!await ExecuteAsync(new InsertCopiedAxisCommand(source, sheet, first), revision)) return;
         _clipboardAxes = null; _clipboardCells = null; _clipboardToken = null;
-        _grid.SelectRange(axis == SheetAxis.Row ? new(first, 0, first + source.Count - 1, WorkbookLimits.MaxColumns - 1)
-            : new(0, first, WorkbookLimits.MaxRows - 1, first + source.Count - 1), axis == SheetAxis.Row ? new(first, 0) : new(0, first));
+        var inserted = axis == SheetAxis.Row ? new GridRange(first, 0, first + source.Count - 1, WorkbookLimits.MaxColumns - 1)
+            : new GridRange(0, first, WorkbookLimits.MaxRows - 1, first + source.Count - 1);
+        _grid.SelectRange(inserted with { WholeAxis = axis }, axis == SheetAxis.Row ? new(first, 0) : new(0, first));
         await CalculatePendingAsync(); _status.Text = UiText.Get("已插入复制的行列，可一次撤销。");
     }
     private async Task SetAxisVisibilityAsync(SheetAxis axis, bool hidden, bool all = false)

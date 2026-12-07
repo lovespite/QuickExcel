@@ -342,6 +342,7 @@ public sealed partial class MainWindow : Window
                 _formulaDirty = false; _formulaOwner = null;
                 _boundSession = Document.Session.SessionId; _boundSheet = Document.Snapshot.ActiveSheetId;
                 _grid.Bind(Document.Snapshot, SheetIndex, WorkbookLimits.MaxRows, WorkbookLimits.MaxColumns, Document.Session.SessionId, Document.IsReadOnly);
+                UpdateScriptSelection();
             }
             else _grid.Refresh(Document.Snapshot);
             var items = Document.Snapshot.Sheets.Where(s => s.Visibility == SheetVisibility.Visible).Select(s => new SheetItem(s.Id, s.Name, s.TabColor)).ToArray();
