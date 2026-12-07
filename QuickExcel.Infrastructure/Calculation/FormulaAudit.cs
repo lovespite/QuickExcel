@@ -19,7 +19,7 @@ public static class FormulaAudit
         void Check() { cancellationToken.ThrowIfCancellationRequested(); if (++work > 10_000_000) throw new InvalidOperationException(MessageText.Get("公式审核超过 10,000,000 步预算，请缩小工作簿后重试。")); }
         var spills = new Dictionary<CellAddress, FormulaSpill>();
         foreach (var s in snapshot.Sheets)
-        foreach (var (position, cell) in s.Cells)
+        foreach (var (position, cell) in s.Cells.EnumerateSpecialCells())
         {
             Check();
             if (cell.Content.Kind == CellContentKind.Formula && cell.Calculation is { Array: { } array, State: CalculationState.Fresh or CalculationState.Error } calculation && calculation.InputRevision == snapshot.Revision)

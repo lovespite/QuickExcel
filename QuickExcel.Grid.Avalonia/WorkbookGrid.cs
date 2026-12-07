@@ -226,11 +226,15 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
         }
     }
     public void Cancel() { if (IsCommitPending) return; _editing = false; if (_snapshot is not null) PrepareEditor(false); DraftEnded?.Invoke(); }
-    public bool IsCellReadOnly(CellPosition position) => IsReadOnly || _snapshot is null || _snapshot.FileState?.FormulaReadOnly == true ||
-        PivotReport.HasUnmodeledDefinitions(_snapshot) ||
-        Sheet.GetCell(position.Row, position.Column)?.SpillOwner is not null ||
-        Sheet.Data.Pivots.Any(p=>p.Range.Contains(position.Row,position.Column)) ||
-        Sheet.GetCell(position.Row, position.Column)?.Content.RichText is not null || !ProtectionSafety.CanEdit(_snapshot, Sheet, position.Row, position.Column);
+    public bool IsCellReadOnly(CellPosition position)
+    {
+        if (IsReadOnly || _snapshot is null || _snapshot.FileState?.FormulaReadOnly == true ||
+            PivotReport.HasUnmodeledDefinitions(_snapshot)) return true;
+        var cell = Sheet.ReadCell(position.Row, position.Column);
+        return cell.SpillOwner is not null || cell.RichText is not null ||
+            Sheet.Data.Pivots.Any(p => p.Range.Contains(position.Row, position.Column)) ||
+            !ProtectionSafety.CanEdit(_snapshot, Sheet, position.Row, position.Column);
+    }
     public bool BeginEdit()
     {
         if (_selectedObject is not null) return false;
@@ -286,7 +290,7 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
         var anchor = CellAnchor(_draftOwner);
         var style = ResolveStyle?.Invoke(_snapshot, Sheet, anchor.Row, anchor.Column)
             ?? TablePresentation.GetStyle(_snapshot, Sheet, anchor.Row, anchor.Column);
-        var value = Sheet.GetCell(anchor.Row, anchor.Column)?.Value ?? CellValue.Blank;
+        var value = Sheet.ReadCell(anchor.Row, anchor.Column).Value;
         var display = CellDisplayFormatter.FormatDisplay(value, style, _snapshot.DateSystem);
         var font = Renderer.ResolveFont(new(style.FontName ?? "Microsoft YaHei UI", style.EastAsianFontName,
             style.FontSize ?? 14 * 72d / 96, style.Bold, style.Italic));

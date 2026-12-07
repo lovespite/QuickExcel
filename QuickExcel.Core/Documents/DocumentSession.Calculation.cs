@@ -44,7 +44,7 @@ public sealed partial class DocumentSession
     internal static WorkbookSnapshot ApplyCalculation(WorkbookSnapshot snapshot, CalculationResult result, out ImmutableArray<CellChange> cellChanges)
     {
         var sheets = snapshot.Sheets.ToArray();
-        var builders = new Dictionary<SheetId, ImmutableDictionary<CellPosition, CellSnapshot>.Builder>();
+        var builders = new Dictionary<SheetId, WorksheetCellStore.Builder>();
         var changes = ImmutableArray.CreateBuilder<CellChange>(result.Cells.Count);
         var scalars = new ScalarCalculations();
         FormulaSpillAllocator? allocation = null;
@@ -58,7 +58,7 @@ public sealed partial class DocumentSession
                     throw new InvalidOperationException(MessageText.Get("数组结果未通过溢出区域校验，整轮结果未提交。"));
             }
         foreach (var sheet in sheets.Where(s => s.HasSpills))
-        foreach (var (position, cell) in sheet.Cells)
+        foreach (var (position, cell) in sheet.Cells.EnumerateSpecialCells())
             if (cell.SpillOwner is { } owner && result.Cells.TryGetValue(owner, out var ownerResult))
             {
                 if (!builders.TryGetValue(sheet.Id, out var builder)) builders[sheet.Id] = builder = sheet.Cells.ToBuilder();

@@ -30,7 +30,7 @@ public sealed class SetCellsCommand : DocumentCommand
         var addresses = new HashSet<CellAddress>();
         var changes = new List<CellChange>();
         var sheets = snapshot.Sheets.ToArray();
-        var builders = new Dictionary<SheetId, ImmutableDictionary<CellPosition, CellSnapshot>.Builder>();
+        var builders = new Dictionary<SheetId, WorksheetCellStore.Builder>();
         foreach (var edit in Edits)
         {
             ArgumentNullException.ThrowIfNull(edit);

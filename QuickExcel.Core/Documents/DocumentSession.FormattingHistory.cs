@@ -14,7 +14,7 @@ public sealed partial class DocumentSession
         ImmutableArray<CellChange> changes, bool calculationUnchanged)
     {
         static HistoryFrame Metadata(WorkbookSnapshot snapshot) => HistoryFrame.Capture(
-            snapshot.WithSheets(snapshot.Sheets.Select(s => s.WithCells(ImmutableDictionary<CellPosition, CellSnapshot>.Empty))), null);
+            snapshot.WithSheets(snapshot.Sheets.Select(s => s.WithCells(WorksheetCellStore.Empty))), null);
 
         var indices = before.Sheets.Select((s, i) => (s.Id, Index: i)).ToDictionary(p => p.Id, p => p.Index);
         var styles = ImmutableArray.CreateBuilder<StyleChange>(changes.Length);
@@ -74,7 +74,7 @@ public sealed partial class DocumentSession
                 var target = metadata.Sheets[i];
                 var source = current.GetSheet(target.Id);
                 if (!source.HasSpills || source.Data.RangeStyles == target.Data.RangeStyles) continue;
-                foreach (var (position, cell) in source.Cells)
+                foreach (var (position, cell) in source.Cells.EnumerateSpecialCells())
                 {
                     if (cell.SpillOwner is null || cell.Content.StyleId != source.GetInheritedStyleId(position.Row, position.Column)) continue;
                     var id = target.GetInheritedStyleId(position.Row, position.Column);

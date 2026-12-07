@@ -31,7 +31,7 @@ public static class FormulaEvaluation
                 return new([], MessageText.Get("脚本、未知函数和时钟函数仅显示当前计算状态，不重新执行。"));
             var inputs = new Dictionary<CellAddress, CellCalculation>();
             foreach (var s in snapshot.Sheets)
-            foreach (var (position, input) in s.Cells)
+            foreach (var (position, input) in s.Cells.EnumerateSpecialCells())
             {
                 Check();
                 if (input.Calculation is { Value: not null, State: CalculationState.Fresh or CalculationState.Error } current && current.InputRevision == snapshot.Revision)
@@ -65,11 +65,10 @@ public static class FormulaEvaluation
         if (limit is < 1 or > 5000) throw new ArgumentOutOfRangeException(nameof(limit));
         var targets = new List<FormulaAuditTarget>();
         foreach (var sheet in snapshot.Sheets)
-        foreach (var (position, cell) in sheet.Cells.OrderBy(p => p.Key.Row).ThenBy(p => p.Key.Column))
+        foreach (var (position, cell) in sheet.Cells.EnumerateViews().Where(p => p.Value.Value.Kind == CellValueKind.Error).OrderBy(p => p.Key.Row).ThenBy(p => p.Key.Column))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (cell.Value.Kind != CellValueKind.Error) continue;
-            if ((cell.Content.Kind == CellContentKind.Formula || cell.SpillOwner is not null) &&
+            if ((cell.ContentKind == CellContentKind.Formula || cell.SpillOwner is not null) &&
                 (cell.Calculation is not { State: CalculationState.Fresh or CalculationState.Error } calculation || calculation.InputRevision != snapshot.Revision)) continue;
             targets.Add(FormulaAudit.Target(snapshot, new(sheet.Id, position.Row, position.Column), new(position.Row, position.Column, position.Row, position.Column)));
             if (targets.Count == limit) return targets;

@@ -22,10 +22,10 @@ public sealed class WorkbookCompatibilityException(IEnumerable<string> issues) :
 public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IWorkbookVirtualFiles
 {
     private static readonly string[] Features = ["typed-workbook", "stable-sheet-ids", "script-modules"];
-    private static bool HasExtendedErrors(WorkbookSnapshot snapshot) => snapshot.Sheets.Any(s => s.Cells.Values.Any(c => c.Value is { Kind: CellValueKind.Error, ErrorCode: CellErrorCode.Calculation or CellErrorCode.Spill }));
+    private static bool HasExtendedErrors(WorkbookSnapshot snapshot) => snapshot.Sheets.Any(s => s.Cells.EnumerateViews().Any(p => p.Value.Value is { Kind: CellValueKind.Error, ErrorCode: CellErrorCode.Calculation or CellErrorCode.Spill }));
     private static bool HasExcelMetadata(WorkbookSnapshot snapshot) => snapshot.Sheets.Any(s =>
         s.Data.DefaultRowDescent is not null || s.Data.PhoneticProperties is not null || !s.Data.IgnoredErrors.IsEmpty || !s.Data.ExcelColumnBands.IsEmpty ||
-        s.Rows.Values.Any(r => r.Descent is not null) || s.Cells.Values.Any(c => c.Content.PhoneticProperties is not null));
+        s.Rows.Values.Any(r => r.Descent is not null) || s.Cells.EnumerateSpecialCells().Any(p => p.Value.Content.PhoneticProperties is not null));
     public WorkbookSnapshot Open(string path) => Open(path, CancellationToken.None);
     public WorkbookSnapshot Open(string path, CancellationToken cancellationToken)
     {
@@ -239,9 +239,11 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
                     if (index < 0 || !seenIds.Add(id) || !seenParts.Add(part)) throw new InvalidDataException(MessageText.Get("稳定表身份与 XLSX 关系绑定不一致。"));
                     var sheet = sheets[index];
                     var stableId = new SheetId(id);
-                    var cells = sheet.Cells.Select(p => p.Value.SpillOwner is { } owner ? KeyValuePair.Create(p.Key,
-                        new CellSnapshot(p.Value.Content, p.Value.Calculation, owner with { SheetId = stableId })) : p);
-                    sheets[index] = new(stableId, sheet.Name, cells, sheet.Rows, sheet.Columns, sheet.MergedCells, sheet.Images, sheet.ShowGridLines, sheet.DefaultRowHeight, sheet.TabColor, sheet.View, sheet.Visibility, sheet.Printing, sheet.Annotations, sheet.Data);
+                    var cells = sheet.Cells.ToBuilder();
+                    foreach (var (position, cell) in sheet.Cells.EnumerateSpecialCells())
+                        if (cell.SpillOwner is { } owner)
+                            cells[position] = new CellSnapshot(cell.Content, cell.Calculation, owner with { SheetId = stableId });
+                    sheets[index] = new(stableId, sheet.Name, cells.ToImmutable(), sheet.Rows, sheet.Columns, sheet.MergedCells, sheet.Images, sheet.ShowGridLines, sheet.DefaultRowHeight, sheet.TabColor, sheet.View, sheet.Visibility, sheet.Printing, sheet.Annotations, sheet.Data);
                 }
             }
             var activeSheet = sheets[model.Sheets.IndexOf(model.GetSheet(model.ActiveSheetId))].Id;
@@ -400,7 +402,7 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
             .Concat(snapshot.Sheets.Any(s => !s.Data.Validations.IsEmpty) ? ["worksheet-validation"] : [])
             .Concat(snapshot.Sheets.Any(s => s.Data.Outline is not null || QuickExcel.Core.WorksheetOutline.HasGroups(s)) ? ["worksheet-outline"] : [])
             .Concat(snapshot.Sheets.Any(s => !s.Data.ConditionalFormats.IsEmpty) ? ["worksheet-conditional-formatting"] : [])
-            .Concat(snapshot.Sheets.Any(s => !s.Annotations.IsEmpty || s.Cells.Values.Any(c => c.Content.RichText is not null)) ? ["cell-text-annotations"] : [])
+            .Concat(snapshot.Sheets.Any(s => !s.Annotations.IsEmpty || s.Cells.EnumerateSpecialCells().Any(p => p.Value.Content.RichText is not null)) ? ["cell-text-annotations"] : [])
             .Concat(snapshot.FileState?.FormulaReadOnly == true ? ["preserved-formulas"] : [])
             .Concat(snapshot.Sheets.Any(s => !s.Printing.IsEmpty) ? ["worksheet-printing"] : [])
             .Concat(HasWorkbookViews(snapshot) ? ["workbook-views"] : [])
@@ -516,7 +518,7 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
             throw new InvalidOperationException(MessageText.Get("数组结果区域缺少可确认的完整缓存，不能导出值快照；请在 Excel 中重算后再打开。"));
         RequireExtension(path, ".xlsx");
         GuardOriginal(path, snapshot, discardUnsupported);
-        var formulas = snapshot.Sheets.SelectMany(s => s.Cells.Values).Where(c => c.Content.Kind == CellContentKind.Formula).ToArray();
+        var formulas = snapshot.Sheets.SelectMany(s => s.Cells.EnumerateSpecialCells()).Select(p => p.Value).Where(c => c.Content.Kind == CellContentKind.Formula).ToArray();
         if (formulas.Any(c => c.Calculation?.Value is null)) throw new InvalidOperationException(MessageText.Get("部分公式缺少缓存结果，不能导出值快照。"));
         if (!allowStaleCaches && formulas.Any(c => c.Calculation!.State is not (CalculationState.Fresh or CalculationState.Error) || c.Calculation.InputRevision != snapshot.Revision))
             throw new InvalidOperationException(MessageText.Get("部分公式结果可能过期；请重算或明确选择导出已有结果。"));
@@ -549,9 +551,9 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
             Math.Abs(a.Value - b.Value) <= Math.Max(1, Math.Max(Math.Abs(a.Value), Math.Abs(b.Value))) * 1e-14;
         string NameKey(WorkbookSnapshot book, QuickExcel.Formulas.DefinedName name) =>
             (name.Scope is { } scope ? book.GetSheet(scope).Name : "") + "\0" + name.Name + "\0" + (allowRowHeightRounding ? QuickExcel.Formulas.StructuredReferences.CanonicalFormula(name.Formula) : name.Formula) + "\0" + name.Comment;
-        bool SameContent(CellContent a, CellContent b) => a == b || allowRowHeightRounding && a.Kind == CellContentKind.Formula && b.Kind == CellContentKind.Formula &&
-            a.StyleId == b.StyleId && a.DynamicArray == b.DynamicArray && QuickExcel.Formulas.StructuredReferences.CanonicalFormula(a.FormulaText) == QuickExcel.Formulas.StructuredReferences.CanonicalFormula(b.FormulaText);
-        FormulaArrayDimensions? SpillSize(CellSnapshot cell) => cell.Calculation?.BlockedSpill ??
+        bool SameContent(CellReadData a, CellReadData b) => a.ContentEquals(b) || allowRowHeightRounding && a.ContentKind == CellContentKind.Formula && b.ContentKind == CellContentKind.Formula &&
+            a.StyleId == b.StyleId && a.DynamicArray == b.DynamicArray && QuickExcel.Formulas.StructuredReferences.CanonicalFormula(a.FormulaText!) == QuickExcel.Formulas.StructuredReferences.CanonicalFormula(b.FormulaText!);
+        FormulaArrayDimensions? SpillSize(CellReadData cell) => cell.Calculation?.BlockedSpill ??
             (cell.Value is { Kind:CellValueKind.Error,ErrorCode:CellErrorCode.Spill } ? new FormulaArrayDimensions(1,1) : null);
         if (!left.DefinedNames.Select(n => NameKey(left, n)).Order().SequenceEqual(right.DefinedNames.Select(n => NameKey(right, n)).Order())) return false;
         if (left.GetSheet(left.ActiveSheetId).Name != right.GetSheet(right.ActiveSheetId).Name || left.Window != right.Window) return false;
@@ -566,13 +568,16 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
                     !SameHeight(value.Height, p.Value.Height)) || a.Columns.Any(p => !b.Columns.TryGetValue(p.Key, out var value) || value != p.Value)) return false;
             if (!ReferenceEquals(a.Cells, b.Cells))
             {
-                foreach (var (position, cell) in a.Cells)
-                    if (!b.Cells.TryGetValue(position, out var value) || !SameContent(cell.Content, value.Content) ||
-                        ((cell.Content.Kind == CellContentKind.Formula || cell.SpillOwner is not null) && cell.Calculation?.Value != value.Calculation?.Value) ||
+                foreach (var (position, cell) in a.Cells.EnumerateViews())
+                {
+                    var value = b.Cells.GetView(position);
+                    if (!SameContent(cell, value) ||
+                        ((cell.ContentKind == CellContentKind.Formula || cell.SpillOwner is not null) && cell.Calculation?.Value != value.Calculation?.Value) ||
                         (cell.Calculation?.Array?.Rows ?? 1, cell.Calculation?.Array?.Columns ?? 1) != (value.Calculation?.Array?.Rows ?? 1, value.Calculation?.Array?.Columns ?? 1) ||
                         cell.Calculation?.Array is { } leftArray && value.Calculation?.Array is { } rightArray && !leftArray.ContentEquals(rightArray) ||
                         SpillSize(cell) != SpillSize(value) ||
                         (cell.SpillOwner?.Row, cell.SpillOwner?.Column) != (value.SpillOwner?.Row, value.SpillOwner?.Column)) return false;
+                }
             }
             for (var image = 0; image < a.Images.Length; image++)
             {
@@ -584,7 +589,7 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
     }
     private static string CacheState(WorkbookSnapshot snapshot)
     {
-        var formulas = snapshot.Sheets.SelectMany(s => s.Cells.Values).Where(c => c.Content.Kind == CellContentKind.Formula).ToArray();
+        var formulas = snapshot.Sheets.SelectMany(s => s.Cells.EnumerateSpecialCells()).Select(p => p.Value).Where(c => c.Content.Kind == CellContentKind.Formula).ToArray();
         if (formulas.Length == 0) return "fresh";
         var fresh = formulas.Count(c => c.Calculation is { } result && result.InputRevision == snapshot.Revision
             && result.State is CalculationState.Fresh or CalculationState.Error);

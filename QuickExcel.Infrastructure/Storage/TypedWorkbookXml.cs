@@ -104,10 +104,9 @@ internal static class TypedWorkbookXml
             if (sheet.Name != Main + "worksheet") throw new InvalidDataException("无效工作表部件。");
             if (sheet.Elements(Main + "sheetFormatPr").Count() > 1) throw new InvalidDataException("工作表默认格式重复。");
             package.Shape(sheet, "autoFilter sortState tableParts dataValidations conditionalFormatting dimension sheetPr sheetViews sheetFormatPr cols sheetData sheetProtection mergeCells hyperlinks printOptions pageMargins pageSetup headerFooter rowBreaks colBreaks drawing legacyDrawing", "", path);
-            var startCellCount = cellCount;
             var sharedFormulas = ReadSheetReferences(sheet, path, package, budget, ref cellCount, out var hasArrayFormula);
             var dynamicRanges = new Dictionary<CellPosition, CellRectangle>();
-            var cells = new Dictionary<CellPosition, CellSnapshot>((int)(cellCount - startCellCount));
+            var cells = WorksheetCellStore.Empty.ToBuilder();
             var cachedCells = new HashSet<CellPosition>();
             var firstPreserved = preservedFormulas.Count;
             var rows = new Dictionary<int, RowMetadata>();
@@ -173,6 +172,11 @@ internal static class TypedWorkbookXml
                             package.RegisterSharedUsage(stringsPart, "sharedStrings[" + Int(parts.Value!.Value, strings.Count - 1) + "]", path, cellReference);
                     }
                     if (hasArrayFormula && (parts.Value is not null || parts.Inline is not null)) cachedCells.Add(position);
+                    if (parts.Formula is null && text?.Rich is null && text?.Phonetic is null && blockedSpill is null)
+                    {
+                        if (!cells.TryAddLiteral(position, value, style)) throw new InvalidDataException("单元格地址重复。");
+                        continue;
+                    }
                     CellSnapshot cell;
                     if (parts.Formula is { } formula)
                     {
@@ -302,7 +306,7 @@ internal static class TypedWorkbookXml
                 PhoneticProperties = XlsxOfficeMetadata.ReadPhonetic(package, workbookPart, path, sheet) };
             var threads = XlsxThreadedComments.Read(package, workbookPart, path, Decode(Attr(definition, "name")));
             dataState = dataState with { ThreadComments = threads?.Models ?? [], CommentFallback = threads?.Fallback is not null };
-            var modeledSheet = new WorksheetSnapshot(SheetId.New(), Decode(Attr(definition, "name")), cells, rows, columns, merges, images,
+            var modeledSheet = new WorksheetSnapshot(SheetId.New(), Decode(Attr(definition, "name")), cells.ToImmutable(), rows, columns, merges, images,
                 view?.Attribute("showGridLines") is null || Bool((string?)view.Attribute("showGridLines")), OptionalDouble(format?.Attribute("defaultRowHeight")) / 0.75,
                 tabTheme is null ? (string?)tabColor?.Attribute("rgb") : textReader.Colors.Read(tabColor, package, path),
                 viewState, visibility, XlsxPrinting.Read(package, path, sheet), XlsxAnnotations.Read(package, path, sheet, textReader), dataState);
@@ -375,7 +379,7 @@ internal static class TypedWorkbookXml
         XlsxFormulaSaveState.CheckDeclarations(snapshot, bindings, workbookPart, preservedFormulas, writing: false);
         // Names can hide unsupported syntax or circular/oversized binding behind an otherwise simple formula.
         foreach (var sheet in sheets)
-        foreach (var (position, cell) in sheet.Cells)
+        foreach (var (position, cell) in sheet.Cells.EnumerateSpecialCells())
         {
             budget.Check();
             if (cell.Content.Kind != CellContentKind.Formula) continue;
@@ -485,7 +489,7 @@ internal static class TypedWorkbookXml
         var bindings = captureMetadata ? new List<WorkbookPartBinding>(snapshot.Sheets.Length) : null;
         var threads = captureMetadata ? new XlsxThreadedComments.WrittenThreads() : null;
         if (!valuesOnly && snapshot.FileState?.FormulaReadOnly == true) throw new InvalidOperationException(MessageText.Get(WorkbookFileState.FormulaReadOnlyMessage));
-        if (!valuesOnly && snapshot.Sheets.Any(s => s.Cells.Values.Any(c => c.Content.DynamicArray &&
+        if (!valuesOnly && snapshot.Sheets.Any(s => s.Cells.EnumerateSpecialCells().Select(p => p.Value).Any(c => c.Content.DynamicArray &&
             (c.Calculation is not { State: CalculationState.Fresh or CalculationState.Error } cache || cache.InputRevision != snapshot.Revision))))
             throw new InvalidOperationException("动态数组结果尚未完成本轮重算，请重算后保存公式文件；旧溢出区域不能作为新的可编辑数据写出。");
         long allocation = snapshot.Styles.Length * 2048L, imageBytes = 0;
@@ -511,18 +515,18 @@ internal static class TypedWorkbookXml
             foreach (var rule in sheet.Data.ConditionalFormats) rule.ValidateBinding(snapshot, sheet.Id);
             foreach (var sort in sheet.Data.Tables.Select(t => t.Sort).Append(sheet.Data.Sort).OfType<WorksheetSortState>())
                 allocation += sort.Keys.Sum(k => 1024L + k.CustomOrder.Sum(v => (long)v.Length) * 8L);
-            foreach (var cell in sheet.Cells.Values)
+            foreach (var (_, cell) in sheet.Cells.EnumerateViews())
             {
-                if (cell.Content.Kind == CellContentKind.Formula) cellAllocation += cell.Content.FormulaText.Length * 4L;
+                if (cell.FormulaText is { } formulaText) cellAllocation += formulaText.Length * 4L;
                 if (cell.Value.Kind == CellValueKind.Text) cellAllocation += cell.Value.TextValue.Length * 8L;
-                if (compactText && cell.Content.Kind == CellContentKind.Literal && cell.Value.Kind == CellValueKind.Text &&
-                    cell.Content.RichText is null && cell.Content.PhoneticProperties is null && cell.SpillOwner is null)
+                if (compactText && cell.ContentKind == CellContentKind.Literal && cell.Value.Kind == CellValueKind.Text &&
+                    cell.RichText is null && cell.PhoneticProperties is null && cell.SpillOwner is null)
                 {
                     var text = cell.Value.TextValue;
                     if (shared.ContainsKey(text)) shared[text] = 1;
                     else if (shared.Count < 65_536) shared.Add(text, 0);
                 }
-                if (cell.Content.RichText is { } rich) cellAllocation += RichAllocation(rich);
+                if (cell.RichText is { } rich) cellAllocation += RichAllocation(rich);
             }
             foreach (var link in sheet.Annotations.Links.Values)
                 allocation += 512L + 8L * (link.Target?.Length ?? 0) + 8L * (link.Location?.Length ?? 0) + 8L * (link.Display?.Length ?? 0) + 8L * (link.Tooltip?.Length ?? 0);
@@ -629,7 +633,7 @@ internal static class TypedWorkbookXml
                 throw new InvalidDataException("写出 XML/图片预算超限，请缩小工作簿。");
             IEnumerable<XElement> Rows()
             {
-                var grouped = sheet.Cells.ToLookup(c => c.Key.Row);
+                var grouped = sheet.Cells.Keys.ToLookup(p => p.Row, p => p.Column);
                 foreach (var rowIndex in grouped.Select(g => g.Key).Union(sheet.Rows.Keys).Union(filteredRows).Order())
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -645,12 +649,14 @@ internal static class TypedWorkbookXml
                         if (metadata.Descent is { } rowDescent) row.Add(new XAttribute(XlsxOfficeMetadata.Ac + "dyDescent", rowDescent));
                     }
                     if (filteredRows.Contains(rowIndex)) row.SetAttributeValue("hidden", 1);
-                    foreach (var (position, cell) in grouped[rowIndex].OrderBy(c => c.Key.Column))
+                    foreach (var column in grouped[rowIndex].Order())
                     {
+                        var position = new CellPosition(rowIndex, column);
+                        var cell = sheet.Cells.GetView(position);
                         var inheritsRange = rangeStylesInPackage && !sheet.Data.RangeStyles.IsEmpty &&
-                            cell.Content.StyleId == sheet.GetRangeStyleId(position.Row, position.Column);
+                            cell.StyleId == sheet.GetRangeStyleId(position.Row, position.Column);
                         var xml = WriteCell(position, cell, valuesOnly, richErrorKeys, shared, inheritsRange);
-                        if (cell.Content.PhoneticProperties is { } preference) xml.Element(Main + "is")?.Add(FontPreference(preference));
+                        if (cell.PhoneticProperties is { } preference) xml.Element(Main + "is")?.Add(FontPreference(preference));
                         row.Add(xml);
                     }
                     yield return row;
@@ -767,14 +773,14 @@ internal static class TypedWorkbookXml
     private static long RichAllocation(RichCellText rich) => rich.Runs.Sum(run => 512L +
         ((run.Font?.Name?.Length ?? 0) + (run.Font?.EastAsianName?.Length ?? 0)) * 8L);
 
-    private static XElement WriteCell(CellPosition position, CellSnapshot cell, bool valuesOnly, IReadOnlyDictionary<XlsxRichErrors.ErrorKey,int> richErrorKeys, Dictionary<string, int> shared, bool inheritsRange)
+    private static XElement WriteCell(CellPosition position, CellReadData cell, bool valuesOnly, IReadOnlyDictionary<XlsxRichErrors.ErrorKey,int> richErrorKeys, Dictionary<string, int> shared, bool inheritsRange)
     {
-        var result = new XElement(Main + "c", new XAttribute("r", Reference(position)), inheritsRange ? null : new XAttribute("s", cell.Content.StyleId));
-        var formula = !valuesOnly && cell.Content.Kind == CellContentKind.Formula;
+        var result = new XElement(Main + "c", new XAttribute("r", Reference(position)), inheritsRange ? null : new XAttribute("s", cell.StyleId));
+        var formula = !valuesOnly && cell.ContentKind == CellContentKind.Formula;
         if (formula)
         {
-            var expression = new XElement(Main + "f", XlsxStructuredFormula.Write(cell.Content.FormulaText)[1..]);
-            if (cell.Content.DynamicArray)
+            var expression = new XElement(Main + "f", XlsxStructuredFormula.Write(cell.FormulaText!)[1..]);
+            if (cell.DynamicArray)
             {
                 var array = cell.Calculation?.Array;
                 var range = new CellRectangle(position.Row, position.Column, position.Row + (array?.Rows ?? 1) - 1, position.Column + (array?.Columns ?? 1) - 1);
@@ -790,14 +796,14 @@ internal static class TypedWorkbookXml
         {
             case CellValueKind.Blank: if (formula) result.Add(new XElement(Main + "v")); break;
             case CellValueKind.Text:
-                if (!formula && cell.Content.RichText is null && cell.Content.PhoneticProperties is null && shared.TryGetValue(value.TextValue, out var index))
+                if (!formula && cell.RichText is null && cell.PhoneticProperties is null && shared.TryGetValue(value.TextValue, out var index))
                 {
                     result.SetAttributeValue("t", "s");
                     result.Add(new XElement(Main + "v", index));
                     break;
                 }
                 result.SetAttributeValue("t", formula ? "str" : "inlineStr");
-                result.Add(formula ? new XElement(Main + "v", Encode(value.TextValue)) : cell.Content.RichText is { } rich ? XlsxCellText.Write(Main + "is", rich) : new XElement(Main + "is", XlsxCellText.Text(value.TextValue))); break;
+                result.Add(formula ? new XElement(Main + "v", Encode(value.TextValue)) : cell.RichText is { } rich ? XlsxCellText.Write(Main + "is", rich) : new XElement(Main + "is", XlsxCellText.Text(value.TextValue))); break;
             case CellValueKind.Number: result.Add(new XElement(Main + "v", value.NumberValue.ToString("R", CultureInfo.InvariantCulture))); break;
             case CellValueKind.Boolean: result.SetAttributeValue("t", "b"); result.Add(new XElement(Main + "v", value.BooleanValue ? "1" : "0")); break;
             case CellValueKind.Error:

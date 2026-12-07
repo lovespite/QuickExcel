@@ -144,7 +144,7 @@ public sealed class WorkbookValidation : IWorkbookValidation
             {
                 var owner = snapshot.Sheets.Single(s => s.Name.Equals(reference.Sheet, StringComparison.OrdinalIgnoreCase));
                 if (!reference.IsRange && !reference.WholeColumns) { _ = Cell(new(owner.Id, reference.Row, reference.Column)); continue; }
-                foreach (var p in owner.Cells)
+                foreach (var p in owner.Cells.EnumerateSpecialCells())
                 {
                     Check();
                     if (p.Value.Content.Kind == CellContentKind.Formula && reference.Contains(p.Key.Row, p.Key.Column)) _ = Cell(new(owner.Id, p.Key.Row, p.Key.Column));

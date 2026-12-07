@@ -41,7 +41,7 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
             var stamp = request.Stamp;
             var retained = new Dictionary<CellAddress, CellCalculation>();
             foreach (var sheet in request.Snapshot.Sheets)
-                foreach (var (position, cell) in sheet.Cells)
+                foreach (var (position, cell) in sheet.Cells.EnumerateSpecialCells())
                 {
                     Check();
                     if (cell.Content.Kind != CellContentKind.Formula) continue;
@@ -298,34 +298,34 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
             {
                 if (edit is { } p)
                 {
-                    var beforeContent = old.GetCell(p.Row, p.Column)?.Content;
-                    var afterContent = sheet.GetCell(p.Row, p.Column)?.Content;
-                    if (beforeContent != afterContent)
+                    var prior = old.Cells.GetView(p);
+                    var next = sheet.Cells.GetView(p);
+                    if (!prior.ContentEquals(next))
                         yield return (new(sheet.Id, p.Row, p.Column),
-                            beforeContent?.Kind == CellContentKind.Formula || afterContent?.Kind == CellContentKind.Formula);
+                            prior.ContentKind == CellContentKind.Formula || next.ContentKind == CellContentKind.Formula);
                 }
                 continue;
             }
             // Commits replace calculation stamps but keep positions. Walk both maps
             // together, checking the keys before using the corresponding old value.
-            using var previous = old.Cells.GetEnumerator();
+            using var previous = old.Cells.EnumerateViews().GetEnumerator();
             var added = 0;
-            foreach (var (position, cell) in sheet.Cells)
+            foreach (var (position, cell) in sheet.Cells.EnumerateViews())
             {
                 check();
                 var prior = previous.MoveNext() && previous.Current.Key == position
-                    ? previous.Current.Value : old.Cells.GetValueOrDefault(position);
-                if (prior is null) added++;
-                if (prior?.Content != cell.Content)
+                    ? previous.Current.Value : old.Cells.GetView(position);
+                if (!prior.Present) added++;
+                if (!prior.ContentEquals(cell))
                     yield return (new(sheet.Id, position.Row, position.Column),
-                        prior?.Content.Kind == CellContentKind.Formula || cell.Content.Kind == CellContentKind.Formula);
+                        prior.ContentKind == CellContentKind.Formula || cell.ContentKind == CellContentKind.Formula);
             }
             if (old.Cells.Count + added == sheet.Cells.Count) continue;
-            foreach (var (position, cell) in old.Cells)
+            foreach (var (position, cell) in old.Cells.EnumerateViews())
             {
                 check();
                 if (!sheet.Cells.ContainsKey(position))
-                    yield return (new(sheet.Id, position.Row, position.Column), cell.Content.Kind == CellContentKind.Formula);
+                    yield return (new(sheet.Id, position.Row, position.Column), cell.ContentKind == CellContentKind.Formula);
             }
         }
     }

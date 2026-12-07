@@ -117,12 +117,12 @@ internal sealed partial class TypedEvaluator(WorkbookSnapshot snapshot, IReadOnl
         check();
         if (results.TryGetValue(new(sheet.Id, row, column), out var calculated)) return calculated.Value ?? CellValue.Blank;
         if (DerivedValue?.Invoke(new(sheet.Id, row, column)) is { } derived) return derived;
-        var cell = sheet.Cells.GetValueOrDefault(new(row, column));
-        if (RequireCurrentInputs && (cell?.SpillOwner is not null || cell?.Content.Kind == CellContentKind.Formula))
+        var cell = sheet.Cells.GetView(new(row, column));
+        if (RequireCurrentInputs && (cell.SpillOwner is not null || cell.ContentKind == CellContentKind.Formula))
             throw new InvalidOperationException(MessageText.Get("引用包含未计算或过期结果；请先重新计算再求值。"));
-        if (cell?.SpillOwner is not null) return CellValue.Blank;
-        if (cell?.Content.Kind == CellContentKind.Formula) throw new InvalidOperationException("依赖计划尝试读取尚未计算的公式。");
-        return cell?.Value ?? CellValue.Blank;
+        if (cell.SpillOwner is not null) return CellValue.Blank;
+        if (cell.ContentKind == CellContentKind.Formula) throw new InvalidOperationException("依赖计划尝试读取尚未计算的公式。");
+        return cell.Value;
     }
 
     private CellValue Binary(BinaryNode binary)

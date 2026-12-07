@@ -111,7 +111,7 @@ internal static class XlsxDynamicArrays
         return sheet.WithCells(cells.ToImmutable());
     }
 
-    public static bool Present(WorkbookSnapshot snapshot) => snapshot.Sheets.Any(s => s.Cells.Values.Any(c => c.Content.DynamicArray));
+    public static bool Present(WorkbookSnapshot snapshot) => snapshot.Sheets.Any(s => s.Cells.EnumerateSpecialCells().Any(p => p.Value.Content.DynamicArray));
 
     public static void Write(WorkbookSnapshot snapshot, Dictionary<string, byte[]> parts, XElement relationships, XElement types)
     {

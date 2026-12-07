@@ -14,7 +14,7 @@ public sealed class FormulaSpillAllocator(WorkbookSnapshot snapshot)
 {
     private readonly Dictionary<CellAddress, CellAddress> _owners = [];
     private readonly Dictionary<CellAddress, FormulaSpill> _spills = [];
-    private readonly int _inputCells = snapshot.Sheets.Sum(s => s.Cells.Values.Count(c => c.SpillOwner is null));
+    private readonly int _inputCells = snapshot.Sheets.Sum(s => s.Cells.Count - (s.HasSpills ? s.Cells.EnumerateSpecialCells().Count(p => p.Value.SpillOwner is not null) : 0));
     private int _newCells;
     public IReadOnlyDictionary<CellAddress, FormulaSpill> Spills => _spills;
     public IReadOnlyDictionary<CellAddress, CellAddress> Owners => _owners;

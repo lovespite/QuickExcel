@@ -1,0 +1,1994 @@
+{
+  "startedUtc": "2026-12-07T03:52:42.678059+00:00",
+  "completedUtc": "2026-12-07T03:54:18.232190+00:00",
+  "environment": {
+    "os": "Windows-11-10.0.22621-SP0",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+    "logicalProcessors": 32,
+    "physicalMemoryBytes": 33967882240,
+    "python": "3.13.6",
+    "dotnetExecutable": "D:\\Projects\\QuickExcel\\artifacts\\tools\\dotnet-10.0.404\\dotnet.exe",
+    "dotnetSdk": "10.0.404",
+    "dotnetRuntimes": [
+      "Microsoft.AspNetCore.App 10.0.15 [D:\\Projects\\QuickExcel\\artifacts\\tools\\dotnet-10.0.404\\shared\\Microsoft.AspNetCore.App]",
+      "Microsoft.NETCore.App 10.0.15 [D:\\Projects\\QuickExcel\\artifacts\\tools\\dotnet-10.0.404\\shared\\Microsoft.NETCore.App]",
+      "Microsoft.WindowsDesktop.App 10.0.15 [D:\\Projects\\QuickExcel\\artifacts\\tools\\dotnet-10.0.404\\shared\\Microsoft.WindowsDesktop.App]"
+    ],
+    "configuration": "Release",
+    "DOTNET_TieredCompilation": "0"
+  },
+  "input": {
+    "path": "D:\\Projects\\QuickExcel\\examples\\demo.xlsx",
+    "bytes": 2909574,
+    "sha256Before": "e0b9152563c9792b08727d9bb8ed7478de94c05a66ab1e76d6c138419eceed2a",
+    "sha256After": "e0b9152563c9792b08727d9bb8ed7478de94c05a66ab1e76d6c138419eceed2a",
+    "copySha256After": "e0b9152563c9792b08727d9bb8ed7478de94c05a66ab1e76d6c138419eceed2a"
+  },
+  "verify": {
+    "sheet": "问题明细",
+    "rowCount": 4094,
+    "columnCount": 20,
+    "positionsComparedPerScan": 85995,
+    "stored": 81880,
+    "valueKinds": {
+      "Number": 12277,
+      "Text": 52323,
+      "Blank": 17280
+    },
+    "styles": {
+      "35": 54581,
+      "42": 23149,
+      "43": 4093,
+      "45": 37,
+      "32": 14,
+      "33": 2,
+      "34": 4
+    },
+    "richTextCells": 14693,
+    "phoneticCells": 38,
+    "formulaCells": 0,
+    "blocks": 384,
+    "hiddenRows": 0,
+    "frameCount": 868,
+    "readsPerFrame": 384,
+    "localSteps": 256,
+    "localPositions": 32,
+    "dispersedSteps": 256,
+    "dispersedPositions": 256,
+    "dispersedBlocks": 112,
+    "comparison": "passed"
+  },
+  "samples": [
+    {
+      "backend": "baseline",
+      "runtime": ".NET 10.0.15",
+      "frameCount": 868,
+      "readsPerFrame": 384,
+      "editBatches": 32,
+      "scrollPasses": 8,
+      "metrics": {
+        "scrollRead": {
+          "operations": 6944,
+          "nanoseconds": 167424100,
+          "allocatedBytes": 0,
+          "checksum": 8257699876776311456
+        },
+        "scrollFormatted": {
+          "operations": 6944,
+          "nanoseconds": 401964100,
+          "allocatedBytes": 171081264,
+          "checksum": 7810345999000111088
+        },
+        "localEdit": {
+          "operations": 8192,
+          "nanoseconds": 4926900,
+          "allocatedBytes": 10928128,
+          "checksum": 0
+        },
+        "localUndo": {
+          "operations": 8192,
+          "nanoseconds": 191000,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "localUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 374600,
+          "allocatedBytes": 0,
+          "checksum": -2863933121240236032
+        },
+        "dispersedEdit": {
+          "operations": 8192,
+          "nanoseconds": 5284900,
+          "allocatedBytes": 10608640,
+          "checksum": 0
+        },
+        "dispersedUndo": {
+          "operations": 8192,
+          "nanoseconds": 28600,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "dispersedUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 883000,
+          "allocatedBytes": 0,
+          "checksum": 5287366700021317632
+        }
+      },
+      "pair": 1,
+      "orderInPair": 1
+    },
+    {
+      "backend": "packed",
+      "runtime": ".NET 10.0.15",
+      "frameCount": 868,
+      "readsPerFrame": 384,
+      "editBatches": 32,
+      "scrollPasses": 8,
+      "metrics": {
+        "scrollRead": {
+          "operations": 6944,
+          "nanoseconds": 340032200,
+          "allocatedBytes": 0,
+          "checksum": 8257699876776311456
+        },
+        "scrollFormatted": {
+          "operations": 6944,
+          "nanoseconds": 300115900,
+          "allocatedBytes": 171081264,
+          "checksum": 7810345999000111088
+        },
+        "localEdit": {
+          "operations": 8192,
+          "nanoseconds": 3943100,
+          "allocatedBytes": 21626880,
+          "checksum": 0
+        },
+        "localUndo": {
+          "operations": 8192,
+          "nanoseconds": 180400,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "localUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 1014600,
+          "allocatedBytes": 0,
+          "checksum": -2863933121240236032
+        },
+        "dispersedEdit": {
+          "operations": 8192,
+          "nanoseconds": 4446500,
+          "allocatedBytes": 21442560,
+          "checksum": 0
+        },
+        "dispersedUndo": {
+          "operations": 8192,
+          "nanoseconds": 30700,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "dispersedUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 1088700,
+          "allocatedBytes": 0,
+          "checksum": 5287366700021317632
+        }
+      },
+      "pair": 1,
+      "orderInPair": 2
+    },
+    {
+      "backend": "packed",
+      "runtime": ".NET 10.0.15",
+      "frameCount": 868,
+      "readsPerFrame": 384,
+      "editBatches": 32,
+      "scrollPasses": 8,
+      "metrics": {
+        "scrollRead": {
+          "operations": 6944,
+          "nanoseconds": 322972500,
+          "allocatedBytes": 0,
+          "checksum": 8257699876776311456
+        },
+        "scrollFormatted": {
+          "operations": 6944,
+          "nanoseconds": 257791900,
+          "allocatedBytes": 171081264,
+          "checksum": 7810345999000111088
+        },
+        "localEdit": {
+          "operations": 8192,
+          "nanoseconds": 6369500,
+          "allocatedBytes": 21626880,
+          "checksum": 0
+        },
+        "localUndo": {
+          "operations": 8192,
+          "nanoseconds": 323400,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "localUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 1835800,
+          "allocatedBytes": 0,
+          "checksum": -2863933121240236032
+        },
+        "dispersedEdit": {
+          "operations": 8192,
+          "nanoseconds": 5495800,
+          "allocatedBytes": 21442560,
+          "checksum": 0
+        },
+        "dispersedUndo": {
+          "operations": 8192,
+          "nanoseconds": 43700,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "dispersedUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 1547300,
+          "allocatedBytes": 0,
+          "checksum": 5287366700021317632
+        }
+      },
+      "pair": 2,
+      "orderInPair": 1
+    },
+    {
+      "backend": "baseline",
+      "runtime": ".NET 10.0.15",
+      "frameCount": 868,
+      "readsPerFrame": 384,
+      "editBatches": 32,
+      "scrollPasses": 8,
+      "metrics": {
+        "scrollRead": {
+          "operations": 6944,
+          "nanoseconds": 201903600,
+          "allocatedBytes": 0,
+          "checksum": 8257699876776311456
+        },
+        "scrollFormatted": {
+          "operations": 6944,
+          "nanoseconds": 351235100,
+          "allocatedBytes": 171081264,
+          "checksum": 7810345999000111088
+        },
+        "localEdit": {
+          "operations": 8192,
+          "nanoseconds": 4714500,
+          "allocatedBytes": 10928128,
+          "checksum": 0
+        },
+        "localUndo": {
+          "operations": 8192,
+          "nanoseconds": 201200,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "localUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 653300,
+          "allocatedBytes": 0,
+          "checksum": -2863933121240236032
+        },
+        "dispersedEdit": {
+          "operations": 8192,
+          "nanoseconds": 7845400,
+          "allocatedBytes": 10608640,
+          "checksum": 0
+        },
+        "dispersedUndo": {
+          "operations": 8192,
+          "nanoseconds": 30200,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "dispersedUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 957500,
+          "allocatedBytes": 0,
+          "checksum": 5287366700021317632
+        }
+      },
+      "pair": 2,
+      "orderInPair": 2
+    },
+    {
+      "backend": "baseline",
+      "runtime": ".NET 10.0.15",
+      "frameCount": 868,
+      "readsPerFrame": 384,
+      "editBatches": 32,
+      "scrollPasses": 8,
+      "metrics": {
+        "scrollRead": {
+          "operations": 6944,
+          "nanoseconds": 186434300,
+          "allocatedBytes": 0,
+          "checksum": 8257699876776311456
+        },
+        "scrollFormatted": {
+          "operations": 6944,
+          "nanoseconds": 380195400,
+          "allocatedBytes": 171081264,
+          "checksum": 7810345999000111088
+        },
+        "localEdit": {
+          "operations": 8192,
+          "nanoseconds": 4254500,
+          "allocatedBytes": 10928128,
+          "checksum": 0
+        },
+        "localUndo": {
+          "operations": 8192,
+          "nanoseconds": 193700,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "localUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 324800,
+          "allocatedBytes": 0,
+          "checksum": -2863933121240236032
+        },
+        "dispersedEdit": {
+          "operations": 8192,
+          "nanoseconds": 7614000,
+          "allocatedBytes": 10608640,
+          "checksum": 0
+        },
+        "dispersedUndo": {
+          "operations": 8192,
+          "nanoseconds": 34100,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "dispersedUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 1036700,
+          "allocatedBytes": 0,
+          "checksum": 5287366700021317632
+        }
+      },
+      "pair": 3,
+      "orderInPair": 1
+    },
+    {
+      "backend": "packed",
+      "runtime": ".NET 10.0.15",
+      "frameCount": 868,
+      "readsPerFrame": 384,
+      "editBatches": 32,
+      "scrollPasses": 8,
+      "metrics": {
+        "scrollRead": {
+          "operations": 6944,
+          "nanoseconds": 372186400,
+          "allocatedBytes": 0,
+          "checksum": 8257699876776311456
+        },
+        "scrollFormatted": {
+          "operations": 6944,
+          "nanoseconds": 294174300,
+          "allocatedBytes": 171081264,
+          "checksum": 7810345999000111088
+        },
+        "localEdit": {
+          "operations": 8192,
+          "nanoseconds": 6797400,
+          "allocatedBytes": 21626880,
+          "checksum": 0
+        },
+        "localUndo": {
+          "operations": 8192,
+          "nanoseconds": 239400,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "localUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 1945700,
+          "allocatedBytes": 0,
+          "checksum": -2863933121240236032
+        },
+        "dispersedEdit": {
+          "operations": 8192,
+          "nanoseconds": 9623200,
+          "allocatedBytes": 21442560,
+          "checksum": 0
+        },
+        "dispersedUndo": {
+          "operations": 8192,
+          "nanoseconds": 66400,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "dispersedUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 2242800,
+          "allocatedBytes": 0,
+          "checksum": 5287366700021317632
+        }
+      },
+      "pair": 3,
+      "orderInPair": 2
+    },
+    {
+      "backend": "packed",
+      "runtime": ".NET 10.0.15",
+      "frameCount": 868,
+      "readsPerFrame": 384,
+      "editBatches": 32,
+      "scrollPasses": 8,
+      "metrics": {
+        "scrollRead": {
+          "operations": 6944,
+          "nanoseconds": 357407600,
+          "allocatedBytes": 0,
+          "checksum": 8257699876776311456
+        },
+        "scrollFormatted": {
+          "operations": 6944,
+          "nanoseconds": 264882000,
+          "allocatedBytes": 171081264,
+          "checksum": 7810345999000111088
+        },
+        "localEdit": {
+          "operations": 8192,
+          "nanoseconds": 5138100,
+          "allocatedBytes": 21626880,
+          "checksum": 0
+        },
+        "localUndo": {
+          "operations": 8192,
+          "nanoseconds": 320000,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "localUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 1283900,
+          "allocatedBytes": 0,
+          "checksum": -2863933121240236032
+        },
+        "dispersedEdit": {
+          "operations": 8192,
+          "nanoseconds": 4708000,
+          "allocatedBytes": 21442560,
+          "checksum": 0
+        },
+        "dispersedUndo": {
+          "operations": 8192,
+          "nanoseconds": 31800,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "dispersedUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 1209600,
+          "allocatedBytes": 0,
+          "checksum": 5287366700021317632
+        }
+      },
+      "pair": 4,
+      "orderInPair": 1
+    },
+    {
+      "backend": "baseline",
+      "runtime": ".NET 10.0.15",
+      "frameCount": 868,
+      "readsPerFrame": 384,
+      "editBatches": 32,
+      "scrollPasses": 8,
+      "metrics": {
+        "scrollRead": {
+          "operations": 6944,
+          "nanoseconds": 177564300,
+          "allocatedBytes": 0,
+          "checksum": 8257699876776311456
+        },
+        "scrollFormatted": {
+          "operations": 6944,
+          "nanoseconds": 348438200,
+          "allocatedBytes": 171081264,
+          "checksum": 7810345999000111088
+        },
+        "localEdit": {
+          "operations": 8192,
+          "nanoseconds": 4565000,
+          "allocatedBytes": 10928128,
+          "checksum": 0
+        },
+        "localUndo": {
+          "operations": 8192,
+          "nanoseconds": 187400,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "localUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 339700,
+          "allocatedBytes": 0,
+          "checksum": -2863933121240236032
+        },
+        "dispersedEdit": {
+          "operations": 8192,
+          "nanoseconds": 8326200,
+          "allocatedBytes": 10608640,
+          "checksum": 0
+        },
+        "dispersedUndo": {
+          "operations": 8192,
+          "nanoseconds": 38300,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "dispersedUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 1319100,
+          "allocatedBytes": 0,
+          "checksum": 5287366700021317632
+        }
+      },
+      "pair": 4,
+      "orderInPair": 2
+    },
+    {
+      "backend": "baseline",
+      "runtime": ".NET 10.0.15",
+      "frameCount": 868,
+      "readsPerFrame": 384,
+      "editBatches": 32,
+      "scrollPasses": 8,
+      "metrics": {
+        "scrollRead": {
+          "operations": 6944,
+          "nanoseconds": 157534100,
+          "allocatedBytes": 0,
+          "checksum": 8257699876776311456
+        },
+        "scrollFormatted": {
+          "operations": 6944,
+          "nanoseconds": 356375500,
+          "allocatedBytes": 171081264,
+          "checksum": 7810345999000111088
+        },
+        "localEdit": {
+          "operations": 8192,
+          "nanoseconds": 4661100,
+          "allocatedBytes": 10928128,
+          "checksum": 0
+        },
+        "localUndo": {
+          "operations": 8192,
+          "nanoseconds": 241600,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "localUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 361500,
+          "allocatedBytes": 0,
+          "checksum": -2863933121240236032
+        },
+        "dispersedEdit": {
+          "operations": 8192,
+          "nanoseconds": 6904100,
+          "allocatedBytes": 10608640,
+          "checksum": 0
+        },
+        "dispersedUndo": {
+          "operations": 8192,
+          "nanoseconds": 32200,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "dispersedUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 961200,
+          "allocatedBytes": 0,
+          "checksum": 5287366700021317632
+        }
+      },
+      "pair": 5,
+      "orderInPair": 1
+    },
+    {
+      "backend": "packed",
+      "runtime": ".NET 10.0.15",
+      "frameCount": 868,
+      "readsPerFrame": 384,
+      "editBatches": 32,
+      "scrollPasses": 8,
+      "metrics": {
+        "scrollRead": {
+          "operations": 6944,
+          "nanoseconds": 316716000,
+          "allocatedBytes": 0,
+          "checksum": 8257699876776311456
+        },
+        "scrollFormatted": {
+          "operations": 6944,
+          "nanoseconds": 264386600,
+          "allocatedBytes": 171081264,
+          "checksum": 7810345999000111088
+        },
+        "localEdit": {
+          "operations": 8192,
+          "nanoseconds": 3810500,
+          "allocatedBytes": 21626880,
+          "checksum": 0
+        },
+        "localUndo": {
+          "operations": 8192,
+          "nanoseconds": 192600,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "localUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 998000,
+          "allocatedBytes": 0,
+          "checksum": -2863933121240236032
+        },
+        "dispersedEdit": {
+          "operations": 8192,
+          "nanoseconds": 3994000,
+          "allocatedBytes": 21442560,
+          "checksum": 0
+        },
+        "dispersedUndo": {
+          "operations": 8192,
+          "nanoseconds": 31900,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "dispersedUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 1110100,
+          "allocatedBytes": 0,
+          "checksum": 5287366700021317632
+        }
+      },
+      "pair": 5,
+      "orderInPair": 2
+    },
+    {
+      "backend": "packed",
+      "runtime": ".NET 10.0.15",
+      "frameCount": 868,
+      "readsPerFrame": 384,
+      "editBatches": 32,
+      "scrollPasses": 8,
+      "metrics": {
+        "scrollRead": {
+          "operations": 6944,
+          "nanoseconds": 327523800,
+          "allocatedBytes": 0,
+          "checksum": 8257699876776311456
+        },
+        "scrollFormatted": {
+          "operations": 6944,
+          "nanoseconds": 262382200,
+          "allocatedBytes": 171081264,
+          "checksum": 7810345999000111088
+        },
+        "localEdit": {
+          "operations": 8192,
+          "nanoseconds": 5887000,
+          "allocatedBytes": 21626880,
+          "checksum": 0
+        },
+        "localUndo": {
+          "operations": 8192,
+          "nanoseconds": 495600,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "localUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 1523600,
+          "allocatedBytes": 0,
+          "checksum": -2863933121240236032
+        },
+        "dispersedEdit": {
+          "operations": 8192,
+          "nanoseconds": 4909000,
+          "allocatedBytes": 21442560,
+          "checksum": 0
+        },
+        "dispersedUndo": {
+          "operations": 8192,
+          "nanoseconds": 32200,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "dispersedUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 1181800,
+          "allocatedBytes": 0,
+          "checksum": 5287366700021317632
+        }
+      },
+      "pair": 6,
+      "orderInPair": 1
+    },
+    {
+      "backend": "baseline",
+      "runtime": ".NET 10.0.15",
+      "frameCount": 868,
+      "readsPerFrame": 384,
+      "editBatches": 32,
+      "scrollPasses": 8,
+      "metrics": {
+        "scrollRead": {
+          "operations": 6944,
+          "nanoseconds": 167811000,
+          "allocatedBytes": 0,
+          "checksum": 8257699876776311456
+        },
+        "scrollFormatted": {
+          "operations": 6944,
+          "nanoseconds": 341691500,
+          "allocatedBytes": 171081264,
+          "checksum": 7810345999000111088
+        },
+        "localEdit": {
+          "operations": 8192,
+          "nanoseconds": 4303900,
+          "allocatedBytes": 10928128,
+          "checksum": 0
+        },
+        "localUndo": {
+          "operations": 8192,
+          "nanoseconds": 224300,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "localUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 317400,
+          "allocatedBytes": 0,
+          "checksum": -2863933121240236032
+        },
+        "dispersedEdit": {
+          "operations": 8192,
+          "nanoseconds": 5805200,
+          "allocatedBytes": 10608640,
+          "checksum": 0
+        },
+        "dispersedUndo": {
+          "operations": 8192,
+          "nanoseconds": 29100,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "dispersedUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 895200,
+          "allocatedBytes": 0,
+          "checksum": 5287366700021317632
+        }
+      },
+      "pair": 6,
+      "orderInPair": 2
+    },
+    {
+      "backend": "baseline",
+      "runtime": ".NET 10.0.15",
+      "frameCount": 868,
+      "readsPerFrame": 384,
+      "editBatches": 32,
+      "scrollPasses": 8,
+      "metrics": {
+        "scrollRead": {
+          "operations": 6944,
+          "nanoseconds": 171498500,
+          "allocatedBytes": 0,
+          "checksum": 8257699876776311456
+        },
+        "scrollFormatted": {
+          "operations": 6944,
+          "nanoseconds": 364362000,
+          "allocatedBytes": 171081264,
+          "checksum": 7810345999000111088
+        },
+        "localEdit": {
+          "operations": 8192,
+          "nanoseconds": 6096000,
+          "allocatedBytes": 10928128,
+          "checksum": 0
+        },
+        "localUndo": {
+          "operations": 8192,
+          "nanoseconds": 362500,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "localUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 474100,
+          "allocatedBytes": 0,
+          "checksum": -2863933121240236032
+        },
+        "dispersedEdit": {
+          "operations": 8192,
+          "nanoseconds": 13227200,
+          "allocatedBytes": 10608640,
+          "checksum": 0
+        },
+        "dispersedUndo": {
+          "operations": 8192,
+          "nanoseconds": 69300,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "dispersedUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 2211100,
+          "allocatedBytes": 0,
+          "checksum": 5287366700021317632
+        }
+      },
+      "pair": 7,
+      "orderInPair": 1
+    },
+    {
+      "backend": "packed",
+      "runtime": ".NET 10.0.15",
+      "frameCount": 868,
+      "readsPerFrame": 384,
+      "editBatches": 32,
+      "scrollPasses": 8,
+      "metrics": {
+        "scrollRead": {
+          "operations": 6944,
+          "nanoseconds": 383512900,
+          "allocatedBytes": 0,
+          "checksum": 8257699876776311456
+        },
+        "scrollFormatted": {
+          "operations": 6944,
+          "nanoseconds": 297313300,
+          "allocatedBytes": 171081264,
+          "checksum": 7810345999000111088
+        },
+        "localEdit": {
+          "operations": 8192,
+          "nanoseconds": 3847300,
+          "allocatedBytes": 21626880,
+          "checksum": 0
+        },
+        "localUndo": {
+          "operations": 8192,
+          "nanoseconds": 221900,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "localUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 925500,
+          "allocatedBytes": 0,
+          "checksum": -2863933121240236032
+        },
+        "dispersedEdit": {
+          "operations": 8192,
+          "nanoseconds": 3993700,
+          "allocatedBytes": 21442560,
+          "checksum": 0
+        },
+        "dispersedUndo": {
+          "operations": 8192,
+          "nanoseconds": 31200,
+          "allocatedBytes": 0,
+          "checksum": 0
+        },
+        "dispersedUndoRead": {
+          "operations": 8192,
+          "nanoseconds": 1050800,
+          "allocatedBytes": 0,
+          "checksum": 5287366700021317632
+        }
+      },
+      "pair": 7,
+      "orderInPair": 2
+    }
+  ],
+  "heaps": {
+    "baseline": {
+      "open": {
+        "pid": 88780,
+        "clrVersion": "10.0.1526.53008",
+        "pointerSize": 8,
+        "currentType": "QuickExcel.Prototypes.PackedCells.DictionarySheet",
+        "historyCount": 0,
+        "current": {
+          "objectCount": 312627,
+          "bytes": 22211244,
+          "alignedBytes": 22286888,
+          "topTypes": [
+            {
+              "type": "QuickExcel.Domain.CellContent",
+              "objectCount": 81880,
+              "bytes": 7205440,
+              "alignedBytes": 7205440
+            },
+            {
+              "type": "System.Collections.Immutable.SortedInt32KeyNode<System.Collections.Immutable.ImmutableDictionary<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>+HashBucket>",
+              "objectCount": 81881,
+              "bytes": 5240384,
+              "alignedBytes": 5240384
+            },
+            {
+              "type": "QuickExcel.Domain.CellSnapshot",
+              "objectCount": 81880,
+              "bytes": 5240320,
+              "alignedBytes": 5240320
+            },
+            {
+              "type": "QuickExcel.Domain.TextRunFont",
+              "objectCount": 12401,
+              "bytes": 1984160,
+              "alignedBytes": 1984160
+            },
+            {
+              "type": "System.String",
+              "objectCount": 35167,
+              "bytes": 1848380,
+              "alignedBytes": 1924024
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun",
+              "objectCount": 12401,
+              "bytes": 396832,
+              "alignedBytes": 396832
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun[]",
+              "objectCount": 3505,
+              "bytes": 183328,
+              "alignedBytes": 183328
+            },
+            {
+              "type": "QuickExcel.Domain.RichCellText",
+              "objectCount": 3505,
+              "bytes": 112160,
+              "alignedBytes": 112160
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableList<System.Collections.Generic.KeyValuePair<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>>+Node",
+              "objectCount": 1,
+              "bytes": 56,
+              "alignedBytes": 56
+            },
+            {
+              "type": "QuickExcel.Domain.WorksheetPhoneticProperties",
+              "objectCount": 1,
+              "bytes": 40,
+              "alignedBytes": 40
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>",
+              "objectCount": 1,
+              "bytes": 40,
+              "alignedBytes": 40
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>+Comparers",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.DictionarySheet",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            },
+            {
+              "type": "System.Collections.Generic.GenericEqualityComparer<QuickExcel.Domain.CellPosition>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            },
+            {
+              "type": "System.Collections.Generic.GenericEqualityComparer<QuickExcel.Domain.CellSnapshot>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            }
+          ]
+        },
+        "historyAdditional": {
+          "objectCount": 2,
+          "bytes": 56,
+          "alignedBytes": 56,
+          "topTypes": [
+            {
+              "type": "System.Collections.Generic.List<QuickExcel.Prototypes.PackedCells.IPrototypeSheet>",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.IPrototypeSheet[]",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            }
+          ]
+        },
+        "total": {
+          "objectCount": 312629,
+          "bytes": 22211300,
+          "alignedBytes": 22286944,
+          "topTypes": [
+            {
+              "type": "QuickExcel.Domain.CellContent",
+              "objectCount": 81880,
+              "bytes": 7205440,
+              "alignedBytes": 7205440
+            },
+            {
+              "type": "System.Collections.Immutable.SortedInt32KeyNode<System.Collections.Immutable.ImmutableDictionary<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>+HashBucket>",
+              "objectCount": 81881,
+              "bytes": 5240384,
+              "alignedBytes": 5240384
+            },
+            {
+              "type": "QuickExcel.Domain.CellSnapshot",
+              "objectCount": 81880,
+              "bytes": 5240320,
+              "alignedBytes": 5240320
+            },
+            {
+              "type": "QuickExcel.Domain.TextRunFont",
+              "objectCount": 12401,
+              "bytes": 1984160,
+              "alignedBytes": 1984160
+            },
+            {
+              "type": "System.String",
+              "objectCount": 35167,
+              "bytes": 1848380,
+              "alignedBytes": 1924024
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun",
+              "objectCount": 12401,
+              "bytes": 396832,
+              "alignedBytes": 396832
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun[]",
+              "objectCount": 3505,
+              "bytes": 183328,
+              "alignedBytes": 183328
+            },
+            {
+              "type": "QuickExcel.Domain.RichCellText",
+              "objectCount": 3505,
+              "bytes": 112160,
+              "alignedBytes": 112160
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableList<System.Collections.Generic.KeyValuePair<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>>+Node",
+              "objectCount": 1,
+              "bytes": 56,
+              "alignedBytes": 56
+            },
+            {
+              "type": "QuickExcel.Domain.WorksheetPhoneticProperties",
+              "objectCount": 1,
+              "bytes": 40,
+              "alignedBytes": 40
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>",
+              "objectCount": 1,
+              "bytes": 40,
+              "alignedBytes": 40
+            },
+            {
+              "type": "System.Collections.Generic.List<QuickExcel.Prototypes.PackedCells.IPrototypeSheet>",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>+Comparers",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.DictionarySheet",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.IPrototypeSheet[]",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            },
+            {
+              "type": "System.Collections.Generic.GenericEqualityComparer<QuickExcel.Domain.CellPosition>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            },
+            {
+              "type": "System.Collections.Generic.GenericEqualityComparer<QuickExcel.Domain.CellSnapshot>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            }
+          ]
+        }
+      },
+      "history": {
+        "pid": 37876,
+        "clrVersion": "10.0.1526.53008",
+        "pointerSize": 8,
+        "currentType": "QuickExcel.Prototypes.PackedCells.DictionarySheet",
+        "historyCount": 256,
+        "current": {
+          "objectCount": 312627,
+          "bytes": 22211244,
+          "alignedBytes": 22286888,
+          "topTypes": [
+            {
+              "type": "QuickExcel.Domain.CellContent",
+              "objectCount": 81880,
+              "bytes": 7205440,
+              "alignedBytes": 7205440
+            },
+            {
+              "type": "System.Collections.Immutable.SortedInt32KeyNode<System.Collections.Immutable.ImmutableDictionary<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>+HashBucket>",
+              "objectCount": 81881,
+              "bytes": 5240384,
+              "alignedBytes": 5240384
+            },
+            {
+              "type": "QuickExcel.Domain.CellSnapshot",
+              "objectCount": 81880,
+              "bytes": 5240320,
+              "alignedBytes": 5240320
+            },
+            {
+              "type": "QuickExcel.Domain.TextRunFont",
+              "objectCount": 12401,
+              "bytes": 1984160,
+              "alignedBytes": 1984160
+            },
+            {
+              "type": "System.String",
+              "objectCount": 35167,
+              "bytes": 1848380,
+              "alignedBytes": 1924024
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun",
+              "objectCount": 12401,
+              "bytes": 396832,
+              "alignedBytes": 396832
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun[]",
+              "objectCount": 3505,
+              "bytes": 183328,
+              "alignedBytes": 183328
+            },
+            {
+              "type": "QuickExcel.Domain.RichCellText",
+              "objectCount": 3505,
+              "bytes": 112160,
+              "alignedBytes": 112160
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableList<System.Collections.Generic.KeyValuePair<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>>+Node",
+              "objectCount": 1,
+              "bytes": 56,
+              "alignedBytes": 56
+            },
+            {
+              "type": "QuickExcel.Domain.WorksheetPhoneticProperties",
+              "objectCount": 1,
+              "bytes": 40,
+              "alignedBytes": 40
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>",
+              "objectCount": 1,
+              "bytes": 40,
+              "alignedBytes": 40
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>+Comparers",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.DictionarySheet",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            },
+            {
+              "type": "System.Collections.Generic.GenericEqualityComparer<QuickExcel.Domain.CellPosition>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            },
+            {
+              "type": "System.Collections.Generic.GenericEqualityComparer<QuickExcel.Domain.CellSnapshot>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            }
+          ]
+        },
+        "historyAdditional": {
+          "objectCount": 5118,
+          "bytes": 319288,
+          "alignedBytes": 319288,
+          "topTypes": [
+            {
+              "type": "System.Collections.Immutable.SortedInt32KeyNode<System.Collections.Immutable.ImmutableDictionary<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>+HashBucket>",
+              "objectCount": 4092,
+              "bytes": 261888,
+              "alignedBytes": 261888
+            },
+            {
+              "type": "QuickExcel.Domain.CellContent",
+              "objectCount": 256,
+              "bytes": 22528,
+              "alignedBytes": 22528
+            },
+            {
+              "type": "QuickExcel.Domain.CellSnapshot",
+              "objectCount": 256,
+              "bytes": 16384,
+              "alignedBytes": 16384
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>",
+              "objectCount": 256,
+              "bytes": 10240,
+              "alignedBytes": 10240
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.DictionarySheet",
+              "objectCount": 256,
+              "bytes": 6144,
+              "alignedBytes": 6144
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.IPrototypeSheet[]",
+              "objectCount": 1,
+              "bytes": 2072,
+              "alignedBytes": 2072
+            },
+            {
+              "type": "System.Collections.Generic.List<QuickExcel.Prototypes.PackedCells.IPrototypeSheet>",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            }
+          ]
+        },
+        "total": {
+          "objectCount": 317745,
+          "bytes": 22530532,
+          "alignedBytes": 22606176,
+          "topTypes": [
+            {
+              "type": "QuickExcel.Domain.CellContent",
+              "objectCount": 82136,
+              "bytes": 7227968,
+              "alignedBytes": 7227968
+            },
+            {
+              "type": "System.Collections.Immutable.SortedInt32KeyNode<System.Collections.Immutable.ImmutableDictionary<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>+HashBucket>",
+              "objectCount": 85973,
+              "bytes": 5502272,
+              "alignedBytes": 5502272
+            },
+            {
+              "type": "QuickExcel.Domain.CellSnapshot",
+              "objectCount": 82136,
+              "bytes": 5256704,
+              "alignedBytes": 5256704
+            },
+            {
+              "type": "QuickExcel.Domain.TextRunFont",
+              "objectCount": 12401,
+              "bytes": 1984160,
+              "alignedBytes": 1984160
+            },
+            {
+              "type": "System.String",
+              "objectCount": 35167,
+              "bytes": 1848380,
+              "alignedBytes": 1924024
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun",
+              "objectCount": 12401,
+              "bytes": 396832,
+              "alignedBytes": 396832
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun[]",
+              "objectCount": 3505,
+              "bytes": 183328,
+              "alignedBytes": 183328
+            },
+            {
+              "type": "QuickExcel.Domain.RichCellText",
+              "objectCount": 3505,
+              "bytes": 112160,
+              "alignedBytes": 112160
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>",
+              "objectCount": 257,
+              "bytes": 10280,
+              "alignedBytes": 10280
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.DictionarySheet",
+              "objectCount": 257,
+              "bytes": 6168,
+              "alignedBytes": 6168
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.IPrototypeSheet[]",
+              "objectCount": 1,
+              "bytes": 2072,
+              "alignedBytes": 2072
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableList<System.Collections.Generic.KeyValuePair<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>>+Node",
+              "objectCount": 1,
+              "bytes": 56,
+              "alignedBytes": 56
+            },
+            {
+              "type": "QuickExcel.Domain.WorksheetPhoneticProperties",
+              "objectCount": 1,
+              "bytes": 40,
+              "alignedBytes": 40
+            },
+            {
+              "type": "System.Collections.Generic.List<QuickExcel.Prototypes.PackedCells.IPrototypeSheet>",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<QuickExcel.Domain.CellPosition, QuickExcel.Domain.CellSnapshot>+Comparers",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "System.Collections.Generic.GenericEqualityComparer<QuickExcel.Domain.CellPosition>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            },
+            {
+              "type": "System.Collections.Generic.GenericEqualityComparer<QuickExcel.Domain.CellSnapshot>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            }
+          ]
+        }
+      }
+    },
+    "packed": {
+      "open": {
+        "pid": 109172,
+        "clrVersion": "10.0.1526.53008",
+        "pointerSize": 8,
+        "currentType": "QuickExcel.Prototypes.PackedCells.PackedSheet",
+        "historyCount": 0,
+        "current": {
+          "objectCount": 69292,
+          "bytes": 5766508,
+          "alignedBytes": 5842152,
+          "topTypes": [
+            {
+              "type": "QuickExcel.Domain.TextRunFont",
+              "objectCount": 12401,
+              "bytes": 1984160,
+              "alignedBytes": 1984160
+            },
+            {
+              "type": "System.String",
+              "objectCount": 35167,
+              "bytes": 1848380,
+              "alignedBytes": 1924024
+            },
+            {
+              "type": "System.Int64[]",
+              "objectCount": 384,
+              "bytes": 664256,
+              "alignedBytes": 664256
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun",
+              "objectCount": 12401,
+              "bytes": 396832,
+              "alignedBytes": 396832
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.PackedSheet+TextEntry[]",
+              "objectCount": 1,
+              "bytes": 248496,
+              "alignedBytes": 248496
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun[]",
+              "objectCount": 3505,
+              "bytes": 183328,
+              "alignedBytes": 183328
+            },
+            {
+              "type": "System.UInt16[]",
+              "objectCount": 384,
+              "bytes": 172976,
+              "alignedBytes": 172976
+            },
+            {
+              "type": "QuickExcel.Domain.RichCellText",
+              "objectCount": 3505,
+              "bytes": 112160,
+              "alignedBytes": 112160
+            },
+            {
+              "type": "System.Byte[]",
+              "objectCount": 384,
+              "bytes": 91096,
+              "alignedBytes": 91096
+            },
+            {
+              "type": "System.Collections.Immutable.SortedInt32KeyNode<System.Collections.Immutable.ImmutableDictionary<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>+HashBucket>",
+              "objectCount": 385,
+              "bytes": 24640,
+              "alignedBytes": 24640
+            },
+            {
+              "type": "System.UInt64[]",
+              "objectCount": 384,
+              "bytes": 21504,
+              "alignedBytes": 21504
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.PackedSheet+Block",
+              "objectCount": 384,
+              "bytes": 18432,
+              "alignedBytes": 18432
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableList<System.Collections.Generic.KeyValuePair<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>>+Node",
+              "objectCount": 1,
+              "bytes": 56,
+              "alignedBytes": 56
+            },
+            {
+              "type": "QuickExcel.Domain.WorksheetPhoneticProperties",
+              "objectCount": 1,
+              "bytes": 40,
+              "alignedBytes": 40
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>",
+              "objectCount": 1,
+              "bytes": 40,
+              "alignedBytes": 40
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.PackedSheet",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>+Comparers",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "System.Collections.Generic.GenericEqualityComparer<System.Int32>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            },
+            {
+              "type": "System.Collections.Generic.ObjectEqualityComparer<QuickExcel.Prototypes.PackedCells.PackedSheet+Block>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            }
+          ]
+        },
+        "historyAdditional": {
+          "objectCount": 2,
+          "bytes": 56,
+          "alignedBytes": 56,
+          "topTypes": [
+            {
+              "type": "System.Collections.Generic.List<QuickExcel.Prototypes.PackedCells.IPrototypeSheet>",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.IPrototypeSheet[]",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            }
+          ]
+        },
+        "total": {
+          "objectCount": 69294,
+          "bytes": 5766564,
+          "alignedBytes": 5842208,
+          "topTypes": [
+            {
+              "type": "QuickExcel.Domain.TextRunFont",
+              "objectCount": 12401,
+              "bytes": 1984160,
+              "alignedBytes": 1984160
+            },
+            {
+              "type": "System.String",
+              "objectCount": 35167,
+              "bytes": 1848380,
+              "alignedBytes": 1924024
+            },
+            {
+              "type": "System.Int64[]",
+              "objectCount": 384,
+              "bytes": 664256,
+              "alignedBytes": 664256
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun",
+              "objectCount": 12401,
+              "bytes": 396832,
+              "alignedBytes": 396832
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.PackedSheet+TextEntry[]",
+              "objectCount": 1,
+              "bytes": 248496,
+              "alignedBytes": 248496
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun[]",
+              "objectCount": 3505,
+              "bytes": 183328,
+              "alignedBytes": 183328
+            },
+            {
+              "type": "System.UInt16[]",
+              "objectCount": 384,
+              "bytes": 172976,
+              "alignedBytes": 172976
+            },
+            {
+              "type": "QuickExcel.Domain.RichCellText",
+              "objectCount": 3505,
+              "bytes": 112160,
+              "alignedBytes": 112160
+            },
+            {
+              "type": "System.Byte[]",
+              "objectCount": 384,
+              "bytes": 91096,
+              "alignedBytes": 91096
+            },
+            {
+              "type": "System.Collections.Immutable.SortedInt32KeyNode<System.Collections.Immutable.ImmutableDictionary<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>+HashBucket>",
+              "objectCount": 385,
+              "bytes": 24640,
+              "alignedBytes": 24640
+            },
+            {
+              "type": "System.UInt64[]",
+              "objectCount": 384,
+              "bytes": 21504,
+              "alignedBytes": 21504
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.PackedSheet+Block",
+              "objectCount": 384,
+              "bytes": 18432,
+              "alignedBytes": 18432
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableList<System.Collections.Generic.KeyValuePair<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>>+Node",
+              "objectCount": 1,
+              "bytes": 56,
+              "alignedBytes": 56
+            },
+            {
+              "type": "QuickExcel.Domain.WorksheetPhoneticProperties",
+              "objectCount": 1,
+              "bytes": 40,
+              "alignedBytes": 40
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>",
+              "objectCount": 1,
+              "bytes": 40,
+              "alignedBytes": 40
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.PackedSheet",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "System.Collections.Generic.List<QuickExcel.Prototypes.PackedCells.IPrototypeSheet>",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>+Comparers",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.IPrototypeSheet[]",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            },
+            {
+              "type": "System.Collections.Generic.GenericEqualityComparer<System.Int32>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            },
+            {
+              "type": "System.Collections.Generic.ObjectEqualityComparer<QuickExcel.Prototypes.PackedCells.PackedSheet+Block>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            }
+          ]
+        }
+      },
+      "history": {
+        "pid": 96408,
+        "clrVersion": "10.0.1526.53008",
+        "pointerSize": 8,
+        "currentType": "QuickExcel.Prototypes.PackedCells.PackedSheet",
+        "historyCount": 256,
+        "current": {
+          "objectCount": 69292,
+          "bytes": 5766508,
+          "alignedBytes": 5842152,
+          "topTypes": [
+            {
+              "type": "QuickExcel.Domain.TextRunFont",
+              "objectCount": 12401,
+              "bytes": 1984160,
+              "alignedBytes": 1984160
+            },
+            {
+              "type": "System.String",
+              "objectCount": 35167,
+              "bytes": 1848380,
+              "alignedBytes": 1924024
+            },
+            {
+              "type": "System.Int64[]",
+              "objectCount": 384,
+              "bytes": 664256,
+              "alignedBytes": 664256
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun",
+              "objectCount": 12401,
+              "bytes": 396832,
+              "alignedBytes": 396832
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.PackedSheet+TextEntry[]",
+              "objectCount": 1,
+              "bytes": 248496,
+              "alignedBytes": 248496
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun[]",
+              "objectCount": 3505,
+              "bytes": 183328,
+              "alignedBytes": 183328
+            },
+            {
+              "type": "System.UInt16[]",
+              "objectCount": 384,
+              "bytes": 172976,
+              "alignedBytes": 172976
+            },
+            {
+              "type": "QuickExcel.Domain.RichCellText",
+              "objectCount": 3505,
+              "bytes": 112160,
+              "alignedBytes": 112160
+            },
+            {
+              "type": "System.Byte[]",
+              "objectCount": 384,
+              "bytes": 91096,
+              "alignedBytes": 91096
+            },
+            {
+              "type": "System.Collections.Immutable.SortedInt32KeyNode<System.Collections.Immutable.ImmutableDictionary<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>+HashBucket>",
+              "objectCount": 385,
+              "bytes": 24640,
+              "alignedBytes": 24640
+            },
+            {
+              "type": "System.UInt64[]",
+              "objectCount": 384,
+              "bytes": 21504,
+              "alignedBytes": 21504
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.PackedSheet+Block",
+              "objectCount": 384,
+              "bytes": 18432,
+              "alignedBytes": 18432
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableList<System.Collections.Generic.KeyValuePair<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>>+Node",
+              "objectCount": 1,
+              "bytes": 56,
+              "alignedBytes": 56
+            },
+            {
+              "type": "QuickExcel.Domain.WorksheetPhoneticProperties",
+              "objectCount": 1,
+              "bytes": 40,
+              "alignedBytes": 40
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>",
+              "objectCount": 1,
+              "bytes": 40,
+              "alignedBytes": 40
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.PackedSheet",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>+Comparers",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "System.Collections.Generic.GenericEqualityComparer<System.Int32>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            },
+            {
+              "type": "System.Collections.Generic.ObjectEqualityComparer<QuickExcel.Prototypes.PackedCells.PackedSheet+Block>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            }
+          ]
+        },
+        "historyAdditional": {
+          "objectCount": 2734,
+          "bytes": 672184,
+          "alignedBytes": 672184,
+          "topTypes": [
+            {
+              "type": "System.Int64[]",
+              "objectCount": 256,
+              "bytes": 530048,
+              "alignedBytes": 530048
+            },
+            {
+              "type": "System.Collections.Immutable.SortedInt32KeyNode<System.Collections.Immutable.ImmutableDictionary<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>+HashBucket>",
+              "objectCount": 1708,
+              "bytes": 109312,
+              "alignedBytes": 109312
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.PackedSheet+Block",
+              "objectCount": 256,
+              "bytes": 12288,
+              "alignedBytes": 12288
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>",
+              "objectCount": 256,
+              "bytes": 10240,
+              "alignedBytes": 10240
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.PackedSheet",
+              "objectCount": 256,
+              "bytes": 8192,
+              "alignedBytes": 8192
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.IPrototypeSheet[]",
+              "objectCount": 1,
+              "bytes": 2072,
+              "alignedBytes": 2072
+            },
+            {
+              "type": "System.Collections.Generic.List<QuickExcel.Prototypes.PackedCells.IPrototypeSheet>",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            }
+          ]
+        },
+        "total": {
+          "objectCount": 72026,
+          "bytes": 6438692,
+          "alignedBytes": 6514336,
+          "topTypes": [
+            {
+              "type": "QuickExcel.Domain.TextRunFont",
+              "objectCount": 12401,
+              "bytes": 1984160,
+              "alignedBytes": 1984160
+            },
+            {
+              "type": "System.String",
+              "objectCount": 35167,
+              "bytes": 1848380,
+              "alignedBytes": 1924024
+            },
+            {
+              "type": "System.Int64[]",
+              "objectCount": 640,
+              "bytes": 1194304,
+              "alignedBytes": 1194304
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun",
+              "objectCount": 12401,
+              "bytes": 396832,
+              "alignedBytes": 396832
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.PackedSheet+TextEntry[]",
+              "objectCount": 1,
+              "bytes": 248496,
+              "alignedBytes": 248496
+            },
+            {
+              "type": "QuickExcel.Domain.TextRun[]",
+              "objectCount": 3505,
+              "bytes": 183328,
+              "alignedBytes": 183328
+            },
+            {
+              "type": "System.UInt16[]",
+              "objectCount": 384,
+              "bytes": 172976,
+              "alignedBytes": 172976
+            },
+            {
+              "type": "System.Collections.Immutable.SortedInt32KeyNode<System.Collections.Immutable.ImmutableDictionary<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>+HashBucket>",
+              "objectCount": 2093,
+              "bytes": 133952,
+              "alignedBytes": 133952
+            },
+            {
+              "type": "QuickExcel.Domain.RichCellText",
+              "objectCount": 3505,
+              "bytes": 112160,
+              "alignedBytes": 112160
+            },
+            {
+              "type": "System.Byte[]",
+              "objectCount": 384,
+              "bytes": 91096,
+              "alignedBytes": 91096
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.PackedSheet+Block",
+              "objectCount": 640,
+              "bytes": 30720,
+              "alignedBytes": 30720
+            },
+            {
+              "type": "System.UInt64[]",
+              "objectCount": 384,
+              "bytes": 21504,
+              "alignedBytes": 21504
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>",
+              "objectCount": 257,
+              "bytes": 10280,
+              "alignedBytes": 10280
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.PackedSheet",
+              "objectCount": 257,
+              "bytes": 8224,
+              "alignedBytes": 8224
+            },
+            {
+              "type": "QuickExcel.Prototypes.PackedCells.IPrototypeSheet[]",
+              "objectCount": 1,
+              "bytes": 2072,
+              "alignedBytes": 2072
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableList<System.Collections.Generic.KeyValuePair<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>>+Node",
+              "objectCount": 1,
+              "bytes": 56,
+              "alignedBytes": 56
+            },
+            {
+              "type": "QuickExcel.Domain.WorksheetPhoneticProperties",
+              "objectCount": 1,
+              "bytes": 40,
+              "alignedBytes": 40
+            },
+            {
+              "type": "System.Collections.Generic.List<QuickExcel.Prototypes.PackedCells.IPrototypeSheet>",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "System.Collections.Immutable.ImmutableDictionary<System.Int32, QuickExcel.Prototypes.PackedCells.PackedSheet+Block>+Comparers",
+              "objectCount": 1,
+              "bytes": 32,
+              "alignedBytes": 32
+            },
+            {
+              "type": "System.Collections.Generic.GenericEqualityComparer<System.Int32>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            },
+            {
+              "type": "System.Collections.Generic.ObjectEqualityComparer<QuickExcel.Prototypes.PackedCells.PackedSheet+Block>",
+              "objectCount": 1,
+              "bytes": 24,
+              "alignedBytes": 24
+            }
+          ]
+        }
+      }
+    }
+  }
+}

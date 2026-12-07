@@ -62,7 +62,7 @@ public sealed class WorkbookSnapshotTests
                 reference[position] = text;
                 sheet = sheet.WithCells(sheet.Cells.SetItem(position, Literal(text)));
             }
-            Assert.Same(previousCell, previous.GetCell(position.Row, position.Column));
+            Assert.Equal(previousCell, previous.GetCell(position.Row, position.Column));
             Assert.Equal(reference.Count, sheet.Cells.Count);
             Assert.Equal(reference.Count == 0 ? 0 : reference.Keys.Max(key => key.Row) + 1, sheet.UsedRowCount);
             Assert.Equal(reference.Count == 0 ? 0 : reference.Keys.Max(key => key.Column) + 1, sheet.UsedColumnCount);

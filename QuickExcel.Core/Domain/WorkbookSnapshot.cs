@@ -146,6 +146,25 @@ public sealed class SheetImage
 /// <summary>A sparse immutable sheet. Empty positions do not allocate cells or rows.</summary>
 public sealed class WorksheetSnapshot
 {
+    // View/metadata changes reuse the store. Keep its extents separate from the
+    // sheet's additional extents (range styles and annotations).
+    private sealed class CellBounds
+    {
+        public CellBounds(WorksheetCellStore cells)
+        {
+            cells.GetBounds(out var maxStyleId, out var hasFormulas, out var hasSpills, out var rows, out var columns);
+            (MaxStyleId, HasFormulas, HasSpills, Rows, Columns) = (maxStyleId, hasFormulas, hasSpills, rows, columns);
+        }
+
+        public int MaxStyleId { get; }
+        public bool HasFormulas { get; }
+        public bool HasSpills { get; }
+        public int Rows { get; }
+        public int Columns { get; }
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<WorksheetCellStore, CellBounds> Bounds = new();
+
     public WorksheetSnapshot(SheetId id, string name,
         IEnumerable<KeyValuePair<CellPosition, CellSnapshot>>? cells = null,
         IEnumerable<KeyValuePair<int, RowMetadata>>? rows = null,
@@ -159,18 +178,14 @@ public sealed class WorksheetSnapshot
         WorkbookLimits.ValidateDimension(defaultRowHeight, nameof(defaultRowHeight));
         Id = id;
         Name = name;
-        Cells = cells?.ToImmutableDictionary() ?? ImmutableDictionary<CellPosition, CellSnapshot>.Empty;
+        Cells = WorksheetCellStore.From(cells);
         if (Cells.Count > WorkbookLimits.MaxCells) throw new ArgumentException("The sheet exceeds the cell limit.", nameof(cells));
-        foreach (var (position, cell) in Cells)
-        {
-            WorkbookLimits.ValidatePosition(position.Row, position.Column);
-            ArgumentNullException.ThrowIfNull(cell);
-            MaxCellStyleId = Math.Max(MaxCellStyleId, cell.Content.StyleId);
-            HasFormulas |= cell.Content.Kind == CellContentKind.Formula;
-            HasSpills |= cell.SpillOwner is not null;
-            UsedRowCount = Math.Max(UsedRowCount, position.Row + 1);
-            UsedColumnCount = Math.Max(UsedColumnCount, position.Column + 1);
-        }
+        var bounds = Bounds.GetValue(Cells, static store => new CellBounds(store));
+        MaxCellStyleId = bounds.MaxStyleId;
+        HasFormulas = bounds.HasFormulas;
+        HasSpills = bounds.HasSpills;
+        UsedRowCount = bounds.Rows;
+        UsedColumnCount = bounds.Columns;
         Rows = rows?.ToImmutableDictionary() ?? ImmutableDictionary<int, RowMetadata>.Empty;
         foreach (var (row, metadata) in Rows)
         {
@@ -249,7 +264,7 @@ public sealed class WorksheetSnapshot
 
     public SheetId Id { get; }
     public string Name { get; }
-    public ImmutableDictionary<CellPosition, CellSnapshot> Cells { get; private set; }
+    public WorksheetCellStore Cells { get; private set; }
     internal int MaxCellStyleId { get; }
     internal bool HasFormulas { get; }
     internal bool HasSpills { get; }
@@ -268,13 +283,15 @@ public sealed class WorksheetSnapshot
         return true;
     }
 
-    internal WorksheetSnapshot WithSingleEdit(ImmutableDictionary<CellPosition, CellSnapshot> cells, CellPosition position)
+    internal WorksheetSnapshot WithSingleEdit(WorksheetCellStore cells, CellPosition position)
     {
         WorksheetSnapshot copy;
         // Replacing a value of the same kind and style cannot change the
         // validated bounds, style maximum or formula/spill presence.
-        if (Cells.TryGetValue(position, out var before) && cells.TryGetValue(position, out var after) &&
-            before.Content.Kind == after.Content.Kind && before.Content.StyleId == after.Content.StyleId &&
+        var before = Cells.GetView(position);
+        var after = cells.GetView(position);
+        if (before.Present && after.Present &&
+            before.ContentKind == after.ContentKind && before.StyleId == after.StyleId &&
             before.SpillOwner == after.SpillOwner)
         {
             copy = (WorksheetSnapshot)MemberwiseClone();
@@ -288,7 +305,7 @@ public sealed class WorksheetSnapshot
     }
 
     // Only for replacing caches at existing positions with identical content.
-    internal WorksheetSnapshot WithScalarCaches(ImmutableDictionary<CellPosition, CellSnapshot> cells)
+    internal WorksheetSnapshot WithScalarCaches(WorksheetCellStore cells)
     {
         var copy = (WorksheetSnapshot)MemberwiseClone();
         copy.Cells = cells;
@@ -316,10 +333,20 @@ public sealed class WorksheetSnapshot
         return Cells.GetValueOrDefault(new CellPosition(row, column));
     }
 
+    public CellReadData ReadCell(int row, int column)
+    {
+        WorkbookLimits.ValidatePosition(row, column);
+        return Cells.GetView(new(row, column));
+    }
+
+    public void ReadRow(int row, int firstColumn, Span<CellReadData> destination) =>
+        Cells.ReadRow(row, firstColumn, destination);
+
     /// <summary>Stored cells have a resolved style, including an explicit General (0) override.</summary>
     public int GetStyleId(int row, int column)
     {
-        if (GetCell(row, column) is { } cell) return cell.Content.StyleId;
+        WorkbookLimits.ValidatePosition(row, column);
+        if (Cells.TryGetStyleId(new(row, column), out var styleId)) return styleId;
         return GetInheritedStyleId(row, column);
     }
     private readonly RangeStyleIndex? _rangeStyles;
@@ -335,7 +362,10 @@ public sealed class WorksheetSnapshot
         if (Rows.TryGetValue(row, out var metadata) && metadata.ApplyStyle) return metadata.StyleId;
         return Columns.GetValueOrDefault(column)?.StyleId ?? 0;
     }
-    public WorksheetSnapshot WithCells(ImmutableDictionary<CellPosition, CellSnapshot> cells)
+    public WorksheetSnapshot WithCells(ImmutableDictionary<CellPosition, CellSnapshot> cells) =>
+        WithCells((IReadOnlyDictionary<CellPosition, CellSnapshot>)cells);
+
+    public WorksheetSnapshot WithCells(IReadOnlyDictionary<CellPosition, CellSnapshot> cells)
     {
         ArgumentNullException.ThrowIfNull(cells);
         return new(Id, Name, cells, Rows, Columns, MergedCells, Images, ShowGridLines, DefaultRowHeight, TabColor, View, Visibility, Printing, Annotations, Data);

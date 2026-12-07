@@ -10,7 +10,7 @@ namespace QuickExcel.Storage;
 internal static class XlsxRichErrors
 {
     internal readonly record struct ErrorKey(CellErrorCode Code, int Rows = 1, int Columns = 1);
-    internal static ErrorKey Key(CellSnapshot cell) => new(cell.Value.ErrorCode, cell.Calculation?.BlockedSpill?.Rows ?? 1, cell.Calculation?.BlockedSpill?.Columns ?? 1);
+    internal static ErrorKey Key(CellReadData cell) => new(cell.Value.ErrorCode, cell.Calculation?.BlockedSpill?.Rows ?? 1, cell.Calculation?.BlockedSpill?.Columns ?? 1);
     private static readonly XNamespace Rich = "http://schemas.microsoft.com/office/spreadsheetml/2017/richdata";
     private const string Relation = "http://schemas.microsoft.com/office/2017/06/relationships/";
     private const string Extension = "{3e2802c4-a4d2-4d8b-9148-e3be6c30e623}";
@@ -126,7 +126,7 @@ internal static class XlsxRichErrors
 
     public static IReadOnlyDictionary<ErrorKey, int> Write(WorkbookSnapshot snapshot, Dictionary<string, byte[]> parts, XElement relationships, XElement types)
     {
-        var keys = snapshot.Sheets.SelectMany(s => s.Cells
+        var keys = snapshot.Sheets.SelectMany(s => s.Cells.EnumerateViews()
             .Where(p => p.Value.Value is { Kind: CellValueKind.Error, ErrorCode: CellErrorCode.Calculation or CellErrorCode.Spill })
             .OrderBy(p => p.Key.Row).ThenBy(p => p.Key.Column).Select(p => Key(p.Value))).Distinct().ToArray();
         var result = keys.Select((key,i) => KeyValuePair.Create(key,i + 1)).ToDictionary();

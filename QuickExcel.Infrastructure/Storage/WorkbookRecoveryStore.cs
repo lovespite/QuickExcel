@@ -167,13 +167,15 @@ public sealed class WorkbookRecoveryStore
                     writer.Write(position.Row);
                     writer.Write(position.Column);
                 }
-            var cells = System.Collections.Immutable.ImmutableDictionary.CreateBuilder<CellPosition, CellSnapshot>();
+            var cells = WorksheetCellStore.Empty.ToBuilder();
             var headers = sheet.Data.Tables.Select(t => t.Range.Top).ToHashSet();
-            foreach (var (position, cell) in sheet.Cells)
-                if (headers.Contains(position.Row) || cell.Content.DynamicArray || cell.SpillOwner is not null ||
-                    !prior.Cells.TryGetValue(position, out var old) || old.SpillOwner is not null ||
-                    cell.Content != old.Content || cell.Value != old.Value)
-                    cells.Add(position, cell);
+            foreach (var (position, cell) in sheet.Cells.EnumerateViews())
+            {
+                var old = prior.Cells.GetView(position);
+                if (headers.Contains(position.Row) || cell.DynamicArray || cell.SpillOwner is not null ||
+                    old.SpillOwner is not null || !cell.ContentEquals(old) || cell.Value != old.Value)
+                    cells.Add(position, cell.ToSnapshot()!);
+            }
             sheets[i] = sheet.WithCells(cells.ToImmutable());
         }
         deleted = bytes.ToArray();
@@ -193,8 +195,12 @@ public sealed class WorkbookRecoveryStore
             if ((uint)i >= cells.Length || cells[i]?.Remove(position) != true || snapshot.Sheets[i].Cells.ContainsKey(position))
                 throw new InvalidDataException("Invalid recovery deletion.");
         }
-        return snapshot.WithSheets(snapshot.Sheets.Select((sheet, i) => cells[i] is { } inherited
-            ? sheet.WithCells(inherited.ToImmutable().SetItems(sheet.Cells)) : sheet)).WithFileState(original.FileState);
+        return snapshot.WithSheets(snapshot.Sheets.Select((sheet, i) =>
+        {
+            if (cells[i] is not { } inherited) return sheet;
+            foreach (var (position, cell) in sheet.Cells) inherited[position] = cell;
+            return sheet.WithCells(inherited.ToImmutable());
+        })).WithFileState(original.FileState);
     }
 
     private static void DeleteKnown(string folder, string name) { var path = Child(folder, name); if (File.Exists(path)) File.Delete(path); }

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
@@ -15,8 +16,9 @@ namespace QuickExcel.Grid.Avalonia;
 public sealed partial class WorkbookGrid
 {
     private readonly record struct PictureKey(GridCellRange Range, double Width, double Height, bool Header = false);
+    private readonly record struct CachedPicture(SKPicture Drawing, StyleDefinition BorderStyle);
     private readonly record struct Fragment(Rect Bounds, Rect Clip);
-    private readonly Dictionary<PictureKey, SKPicture> _pictures = [];
+    private readonly Dictionary<PictureKey, CachedPicture> _pictures = [];
     private readonly Dictionary<CellPosition, StyleDefinition> _borderStyles = [];
     private readonly Dictionary<SheetImage, SKBitmap?> _images = [];
     private readonly Dictionary<WorksheetChart, SKPicture> _charts = [];
@@ -47,7 +49,7 @@ public sealed partial class WorkbookGrid
 
     private void ClearPictures()
     {
-        foreach (var picture in _pictures.Values) picture.Dispose();
+        foreach (var picture in _pictures.Values) picture.Drawing.Dispose();
         foreach (var chart in _charts.Values) chart.Dispose();
         _pictures.Clear(); _charts.Clear(); _borderStyles.Clear(); _pictureBytes = 0;
     }
@@ -65,8 +67,12 @@ public sealed partial class WorkbookGrid
             yield return new(new(HeaderWidth + column.Start, HeaderHeight + row.Start, column.Size, row.Size),
                 new(HeaderWidth + column.ClipStart, HeaderHeight + row.ClipStart, column.ClipSize, row.ClipSize));
     }
-    private GridCellRange CellRange(CellPosition position) => _merges.FirstOrDefault(m => m.Contains(position.Row, position.Column)) is var merge && merge != default
-        ? merge : new(position.Row, position.Column, position.Row, position.Column);
+    private GridCellRange CellRange(CellPosition position)
+    {
+        foreach (var merge in _merges)
+            if (merge.Contains(position.Row, position.Column)) return merge;
+        return new(position.Row, position.Column, position.Row, position.Column);
+    }
     private static SKRect SkiaRect(Rect rect) => SKRect.Create((float)rect.X, (float)rect.Y, (float)rect.Width, (float)rect.Height);
     private void Paint(SKCanvas canvas)
     {
@@ -74,8 +80,38 @@ public sealed partial class WorkbookGrid
         var start = Stopwatch.GetTimestamp(); RenderingTrace?.Invoke("content-start", start);
         canvas.Clear(SKColors.White); canvas.Scale((float)_zoom);
         var rows = _rows.Visible(ViewHeight); var columns = _columns.Visible(ViewWidth);
-        var drawn = new HashSet<GridCellRange>();
+        var drawnMerges = new HashSet<GridCellRange>();
         var borders = new List<(Rect Bounds, Rect Clip, StyleDefinition Style)>();
+        // Only read runs of consecutive, visible model columns whose drawings are missing.
+        // The first miss looks ahead at picture keys. Later misses consume the same row buffer.
+        const int maxRun = 128;
+        CellReadData[]? rowBuffer = null;
+        int bufferRow = -1, firstColumn = 0, buffered = 0;
+        CellReadData ReadForPicture(GridCellRange range, int columnIndex, double height, bool merged)
+        {
+            if (merged)
+            {
+                ContentCellsRead?.Invoke(range.Top, range.Left, 1);
+                return Sheet.ReadCell(range.Top, range.Left);
+            }
+            if (range.Top != bufferRow || range.Left < firstColumn || range.Left >= firstColumn + buffered)
+            {
+                bufferRow = range.Top; firstColumn = range.Left; buffered = 1;
+                while (buffered < maxRun && columnIndex + buffered < columns.Count)
+                {
+                    var next = columns[columnIndex + buffered];
+                    if (next.ModelIndex != firstColumn + buffered) break;
+                    var single = new GridCellRange(bufferRow, next.ModelIndex, bufferRow, next.ModelIndex);
+                    if (CellRange(new(bufferRow, next.ModelIndex)) != single ||
+                        _pictures.ContainsKey(new(single, next.Size, height))) break;
+                    buffered++;
+                }
+                rowBuffer ??= ArrayPool<CellReadData>.Shared.Rent(Math.Min(columns.Count, maxRun));
+                Sheet.ReadRow(bufferRow, firstColumn, rowBuffer.AsSpan(0, buffered));
+                ContentCellsRead?.Invoke(bufferRow, firstColumn, buffered);
+            }
+            return rowBuffer![range.Left - firstColumn];
+        }
         StyleDefinition StyleAt(int row, int column)
         {
             var position = new CellPosition(row, column);
@@ -86,34 +122,35 @@ public sealed partial class WorkbookGrid
             }
             return style;
         }
-        void Picture(GridCellRange range)
+        void Picture(GridCellRange range, int columnIndex)
         {
-            if (!drawn.Add(range)) return;
-            var anchorStyle = StyleAt(range.Top, range.Left);
             var merged = range.Top != range.Bottom || range.Left != range.Right;
+            if (merged && !drawnMerges.Add(range)) return;
             foreach (var fragment in Fragments(range))
             {
                 var bounds = fragment.Bounds;
-                borders.Add((bounds, fragment.Clip, merged ? CellBorderProjection.ForDiagonals(anchorStyle) : anchorStyle));
                 var key = new PictureKey(range, bounds.Width, bounds.Height);
-                if (!_pictures.TryGetValue(key, out var picture))
+                if (!_pictures.TryGetValue(key, out var cached))
                 {
-                    var cell = Sheet.GetCell(range.Top, range.Left);
+                    var cell = ReadForPicture(range, columnIndex, bounds.Height, merged);
+                    var anchorStyle = StyleAt(range.Top, range.Left);
                     var style = anchorStyle;
-                    var display = CellDisplayFormatter.FormatDisplay(cell?.Value ?? CellValue.Blank, style, _snapshot.DateSystem);
+                    var display = CellDisplayFormatter.FormatDisplay(cell.Value, style, _snapshot.DateSystem);
                     if (display.Color is not null) style = style with { FontColor = display.Color };
-                    if (style.Horizontal == 0 && cell?.Value.Kind == CellValueKind.Number) style = style with { Horizontal = 3 };
+                    if (style.Horizontal == 0 && cell.Value.Kind == CellValueKind.Number) style = style with { Horizontal = 3 };
                     using var recorder = new SKPictureRecorder(); var target = recorder.BeginRecording(SKRect.Create((float)bounds.Width + 1, (float)bounds.Height + 1));
                     Renderer.DrawCell(target, new(new(0, 0, bounds.Width, bounds.Height),
-                        new(display.Text, style, RichText: cell?.Content.RichText, DefaultFontSize: 14, FillOffset: display.FillOffset, FillCharacter: display.FillCharacter),
+                        new(display.Text, style, RichText: cell.RichText, DefaultFontSize: 14, FillOffset: display.FillOffset, FillCharacter: display.FillCharacter),
                         Sheet.ShowGridLines, Sheet.Annotations.Notes.ContainsKey(new(range.Top, range.Left)),
                         ResolveConditionalVisual?.Invoke(_snapshot, Sheet, range.Top, range.Left)), RenderOutput.Screen, borders: false);
                     if (FilterHeader(range.Top, range.Left) is { } marker)
                         Renderer.DrawCell(target, new(new(Math.Max(0, bounds.Width - 22), 0, 22, bounds.Height),
                             new(marker, new() { FillColor = "FFF2F5F4", FontColor = "FF006B59", Horizontal = 2, Vertical = 1 }, DefaultFontSize: 10)), RenderOutput.Screen);
-                    picture = recorder.EndRecording(); AdmitPicture(picture); _pictures[key] = picture; CellDrawingCount++;
+                    var picture = recorder.EndRecording(); AdmitPicture(picture);
+                    _pictures[key] = cached = new(picture, anchorStyle); CellDrawingCount++;
                 }
-                canvas.Save(); canvas.ClipRect(SkiaRect(fragment.Clip)); canvas.Translate((float)bounds.X, (float)bounds.Y); canvas.DrawPicture(picture); canvas.Restore();
+                borders.Add((bounds, fragment.Clip, merged ? CellBorderProjection.ForDiagonals(cached.BorderStyle) : cached.BorderStyle));
+                canvas.Save(); canvas.ClipRect(SkiaRect(fragment.Clip)); canvas.Translate((float)bounds.X, (float)bounds.Y); canvas.DrawPicture(cached.Drawing); canvas.Restore();
             }
             if (!merged) return;
             var rectangle = new CellRectangle(range.Top, range.Left, range.Bottom, range.Right);
@@ -130,8 +167,16 @@ public sealed partial class WorkbookGrid
                     borders.Add((fragment.Bounds, fragment.Clip, style));
             }
         }
-        foreach (var row in rows)
-        foreach (var col in columns) Picture(CellRange(new(row.ModelIndex, col.ModelIndex)));
+        try
+        {
+            foreach (var row in rows)
+            for (var c = 0; c < columns.Count; c++)
+                Picture(CellRange(new(row.ModelIndex, columns[c].ModelIndex)), c);
+        }
+        finally
+        {
+            if (rowBuffer is not null) ArrayPool<CellReadData>.Shared.Return(rowBuffer, clearArray: true);
+        }
         foreach (var edge in borders)
         {
             canvas.Save(); canvas.ClipRect(SkiaRect(edge.Clip));
@@ -145,7 +190,7 @@ public sealed partial class WorkbookGrid
         void Header(int row, int column, Rect bounds, Rect clip, string text)
         {
             var key = new PictureKey(new(row, column, row, column), bounds.Width, bounds.Height, true);
-            if (!_pictures.TryGetValue(key, out var picture))
+            if (!_pictures.TryGetValue(key, out var cached))
             {
                 using var recorder = new SKPictureRecorder();
                 var target = recorder.BeginRecording(SKRect.Create((float)bounds.Width + 1, (float)bounds.Height + 1));
@@ -168,9 +213,9 @@ public sealed partial class WorkbookGrid
                     }
                     marker.Close(); using var path = marker.Detach(); target.DrawPath(path, paint); target.Restore();
                 }
-                picture = recorder.EndRecording(); AdmitPicture(picture); _pictures[key] = picture;
+                var picture = recorder.EndRecording(); AdmitPicture(picture); _pictures[key] = cached = new(picture, header);
             }
-            canvas.Save(); canvas.ClipRect(SkiaRect(clip)); canvas.Translate((float)bounds.X, (float)bounds.Y); canvas.DrawPicture(picture); canvas.Restore();
+            canvas.Save(); canvas.ClipRect(SkiaRect(clip)); canvas.Translate((float)bounds.X, (float)bounds.Y); canvas.DrawPicture(cached.Drawing); canvas.Restore();
         }
         foreach (var col in columns) Header(-1, col.ModelIndex, new(HeaderWidth + col.Start, 0, col.Size, HeaderHeight),
             new(HeaderWidth + (col.Frozen ? 0 : _columns.FrozenSize), 0, col.Frozen ? _columns.FrozenSize : ViewWidth - _columns.FrozenSize, HeaderHeight), ColumnName(col.ModelIndex));
@@ -228,9 +273,10 @@ public sealed partial class WorkbookGrid
         if (_snapshot is null) return;
         using var transform = context.PushTransform(Matrix.CreateScale(_zoom, _zoom));
         if (_selectedObject is not null) { PaintDrawingSelection(context); return; }
-        var selectedCell = Sheet.GetCell(_current.Row,_current.Column);
-        var spillAnchor = selectedCell?.SpillOwner is { } owner ? new CellPosition(owner.Row,owner.Column) : _current;
-        if (Sheet.GetCell(spillAnchor.Row,spillAnchor.Column)?.Calculation?.Array is { } array)
+        var selectedCell = Sheet.ReadCell(_current.Row,_current.Column);
+        var spillAnchor = selectedCell.SpillOwner is { } owner ? new CellPosition(owner.Row,owner.Column) : _current;
+        var spillCell = spillAnchor == _current ? selectedCell : Sheet.ReadCell(spillAnchor.Row,spillAnchor.Column);
+        if (spillCell.Calculation?.Array is { } array)
         foreach (var fragment in Fragments(new GridCellRange(spillAnchor.Row,spillAnchor.Column,
             spillAnchor.Row + array.Rows - 1,spillAnchor.Column + array.Columns - 1)))
         {

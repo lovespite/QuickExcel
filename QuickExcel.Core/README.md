@@ -6,7 +6,7 @@ Core 只依赖 .NET，负责工作簿领域模型、文档会话、命令事务�
 
 | 目录 | 职责与主要入口 |
 | --- | --- |
-| `Domain/` | 不可变快照、单元格类型及工作表对象的数据定义；入口为 `WorkbookSnapshot.cs`、`WorksheetData.cs` |
+| `Domain/` | 不可变快照、单元格类型及工作表对象的数据定义，入口为 `WorkbookSnapshot.cs`、`WorksheetCellStore.cs`、`WorksheetData.cs` |
 | `Documents/` | 文档 facade、会话生命周期、修订、撤销重做、保存与计算协调；入口为 `WorkbookDocument.cs`、`DocumentSession.cs` |
 | `Ports/` | 存储、计算和脚本运行时的注入契约及请求/结果类型；入口为 `WorkbookPorts.cs` |
 | `Localization/` | 宿主提供的只读消息翻译目录；保留 Core 独立调用的默认文案与格式参数 |
@@ -22,6 +22,8 @@ Core 只依赖 .NET，负责工作簿领域模型、文档会话、命令事务�
 | `Scripting/` | 动作、事件、控制台、宿主事务模型、脚本专用命令与逻辑虚拟文件；不包含脚本引擎实现 |
 
 ## 新增与维护约定
+
+工作表的普通常量存放在不可变的 32×8 块中，每个块含最多八个独立共享的 32 槽页。视口使用 `WorksheetSnapshot.ReadRow` 读取连续模型列，单点只读使用 `ReadCell`。需要完整对象的调用可继续用 `GetCell`，普通格按需构造快照并按值比较，公式、计算缓存、溢出、富文本及拼音保留原对象。`Cells` 实现 `IReadOnlyDictionary<CellPosition, CellSnapshot>`，批量修改通过 `Cells.ToBuilder()` 后发布新版本。
 
 - 根目录只保留项目文件和本说明；新增源码放入对应职责目录。
 - 专属某项功能的命令与该功能放在一起；命令基础设施、通用编辑和跨功能操作放在 `Commands/`，避免形成新的命令文件堆积。

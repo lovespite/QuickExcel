@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using QuickExcel.Core;
 using QuickExcel.Domain;
 
@@ -16,8 +15,16 @@ public sealed partial class TypedWorkbookStorage
         if (!Path.GetExtension(path).Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Data workbook exports require .xlsx.", nameof(path));
         var output = values.WithScriptModules(ScriptModuleSet.Single(""));
-        output = output.WithSheets(output.Sheets.Select(sheet => sheet.WithCells(sheet.Cells.ToImmutableDictionary(pair =>
-            pair.Key, pair => NormalizeHostError(pair.Value)))));
+        output = output.WithSheets(output.Sheets.Select(sheet =>
+        {
+            var cells = sheet.Cells.ToBuilder();
+            foreach (var (position, cell) in sheet.Cells.EnumerateViews())
+            {
+                var value = PortableValue(cell.Value);
+                if (value != cell.Value) cells[position] = new(CellContent.FromLiteral(value, cell.StyleId));
+            }
+            return sheet.WithCells(cells.ToImmutable());
+        }));
         return SaveCore(path, output, false, cancellation, expected).Version;
     }
 

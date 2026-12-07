@@ -10,7 +10,7 @@ public sealed partial class TypedWorkbookStorage
     {
         var offset = bytes.AsSpan().StartsWith(System.Text.Encoding.UTF8.Preamble) ? 3 : 0;
         var text = PackageIO.Utf8.GetString(bytes, offset, bytes.Length - offset);
-        var cells = new Dictionary<CellPosition, CellSnapshot>();
+        var cells = WorksheetCellStore.Empty.ToBuilder();
         var row = 0;
         foreach (var fields in DelimitedText.ReadRows(text, ',', WorkbookLimits.MaxCells))
         {
@@ -22,10 +22,10 @@ public sealed partial class TypedWorkbookStorage
                 var field = fields[col];
                 if (field.Length == 0) continue;
                 XmlConvert.VerifyXmlChars(field);
-                cells.Add(new(row, col), new(CellContent.FromLiteral(CellValue.FromText(field))));
+                cells.TryAddLiteral(new(row, col), CellValue.FromText(field), 0);
             }
             row++;
         }
-        return new(Guid.NewGuid(), 0, ExcelDateSystem.Windows1900, [new(SheetId.New(), "Sheet1", cells)]);
+        return new(Guid.NewGuid(), 0, ExcelDateSystem.Windows1900, [new(SheetId.New(), "Sheet1", cells.ToImmutable())]);
     }
 }

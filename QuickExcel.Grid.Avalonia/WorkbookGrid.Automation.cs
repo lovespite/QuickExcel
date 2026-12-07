@@ -22,7 +22,7 @@ public sealed partial class WorkbookGrid
         public bool IsReadOnly => !_grid.IsEffectivelyEnabled || _grid.IsCellReadOnly(_grid.Current);
         public string? Value => _grid._snapshot is null ? "" :
             ProtectionSafety.HidesFormula(_grid._snapshot, _grid.Sheet, _grid.Current.Row, _grid.Current.Column) ? UiText.Get("受保护的隐藏公式") :
-            _grid.Sheet.GetCell(_grid.Current.Row, _grid.Current.Column)?.Value.ToString() ?? "";
+            _grid.Sheet.ReadCell(_grid.Current.Row, _grid.Current.Column) is { Present: true } cell ? cell.Value.ToString() : "";
         public void SetValue(string? value)
         {
             if (IsReadOnly || !_grid.BeginEdit()) throw new InvalidOperationException(UiText.Get("当前单元格不能编辑。"));

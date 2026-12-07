@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using QuickExcel.Calculation;
 using QuickExcel.Core;
 using QuickExcel.Domain;
@@ -13,7 +12,7 @@ public sealed partial class TypedWorkbookStorage : IPortableWorkbookStorage
     {
         if (snapshot.FileState?.FormulaReadOnly == true)
         {
-            var formulas = snapshot.Sheets.SelectMany(s => s.Cells.Values).Where(c => c.Content.Kind == CellContentKind.Formula).ToArray();
+            var formulas = snapshot.Sheets.SelectMany(s => s.Cells.EnumerateSpecialCells()).Select(p => p.Value).Where(c => c.Content.Kind == CellContentKind.Formula).ToArray();
             return new(0, formulas.Length, formulas.Count(c => c.Calculation?.Value is null), formulas.Count(c => c.Calculation?.Value is not null));
         }
         var index = PortableIndex(snapshot);
@@ -32,29 +31,37 @@ public sealed partial class TypedWorkbookStorage : IPortableWorkbookStorage
         if (!discardUnsupported && snapshot.FileState?.CompatibilityIssues.Length > 0)
             throw new WorkbookCompatibilityException(snapshot.FileState.CompatibilityIssues);
         var index = PortableIndex(snapshot);
-        var sheets = snapshot.Sheets.Select(sheet => sheet.WithCells(sheet.Cells.ToImmutableDictionary(p => p.Key, p =>
+        var sheets = snapshot.Sheets.Select(sheet =>
         {
-            var cell = p.Value;
-            if (cell.SpillOwner is { } owner && index.NonPortableCells.Contains(owner))
-                return NormalizeHostError(new CellSnapshot(CellContent.FromLiteral(cell.Value, cell.Content.StyleId)));
-            if (cell.Content.Kind != CellContentKind.Formula)
-                return NormalizeHostError(cell);
-            var address = new CellAddress(sheet.Id, p.Key.Row, p.Key.Column);
-            if (index.NonPortableCells.Contains(address))
+            var cells = sheet.Cells.ToBuilder();
+            foreach (var (position, view) in sheet.Cells.EnumerateViews())
             {
-                var result = cell.Calculation;
-                if (result?.Value is null) throw new InvalidOperationException("脚本或其传递依赖缺少结果，不能导出可移植公式。");
-                if (!allowStaleCaches && (result.InputRevision != snapshot.Revision || result.State is not (CalculationState.Fresh or CalculationState.Error)))
-                    throw new InvalidOperationException("需要冻结的结果可能过期；请重算或明确选择已有缓存。");
-                return NormalizeHostError(new CellSnapshot(CellContent.FromLiteral(result.Value.Value, cell.Content.StyleId)));
+                if (view.SpillOwner is { } owner && index.NonPortableCells.Contains(owner))
+                    cells[position] = new CellSnapshot(CellContent.FromLiteral(PortableValue(view.Value), view.StyleId));
+                else if (view.ContentKind == CellContentKind.Formula)
+                {
+                    var address = new CellAddress(sheet.Id, position.Row, position.Column);
+                    if (index.NonPortableCells.Contains(address))
+                    {
+                        var result = view.Calculation;
+                        if (result?.Value is null) throw new InvalidOperationException("脚本或其传递依赖缺少结果，不能导出可移植公式。");
+                        if (!allowStaleCaches && (result.InputRevision != snapshot.Revision || result.State is not (CalculationState.Fresh or CalculationState.Error)))
+                            throw new InvalidOperationException("需要冻结的结果可能过期；请重算或明确选择已有缓存。");
+                        cells[position] = new(CellContent.FromLiteral(PortableValue(result.Value.Value), view.StyleId));
+                    }
+                    else
+                    {
+                        // Expand names and omit stale caches. Excel recalculates retained formulas on load.
+                        var cache = view.Calculation is { } c && c.InputRevision == snapshot.Revision &&
+                            c.State is CalculationState.Fresh or CalculationState.Error ? c : null;
+                        cells[position] = new(CellContent.FromFormula(index.Nodes[address].PortableFormula!, view.StyleId, view.DynamicArray), cache);
+                    }
+                }
+                else if (PortableValue(view.Value) != view.Value)
+                    cells[position] = new(CellContent.FromLiteral(PortableValue(view.Value), view.StyleId));
             }
-            // Expand names so no remaining definition can hide a UDF. Stale standard caches are omitted;
-            // Excel will recalculate retained formulas via fullCalcOnLoad.
-            var formula = index.Nodes[address].PortableFormula!;
-            var cache = cell.Calculation is { } c && c.InputRevision == snapshot.Revision
-                && c.State is CalculationState.Fresh or CalculationState.Error ? c : null;
-            return new CellSnapshot(CellContent.FromFormula(formula, cell.Content.StyleId, cell.Content.DynamicArray), cache);
-        }))).ToArray();
+            return sheet.WithCells(cells.ToImmutable());
+        }).ToArray();
         var exported = XlsxRangeStyles.Project(snapshot.WithDefinedNames([]).WithSheets(sheets), CancellationToken.None);
         var bytes = TypedWorkbookXml.Write(exported, false, CancellationToken.None);
         AtomicWrite(path, bytes, null, CancellationToken.None);
@@ -66,7 +73,7 @@ public sealed partial class TypedWorkbookStorage : IPortableWorkbookStorage
     {
         var spills = new Dictionary<CellAddress, FormulaSpill>();
         foreach (var sheet in snapshot.Sheets)
-        foreach (var (position, cell) in sheet.Cells)
+        foreach (var (position, cell) in sheet.Cells.EnumerateSpecialCells())
             if (cell.Content.DynamicArray && cell.Calculation?.Array is { } array)
             {
                 var address = new CellAddress(sheet.Id, position.Row, position.Column);
@@ -75,7 +82,7 @@ public sealed partial class TypedWorkbookStorage : IPortableWorkbookStorage
         return new(snapshot, () => { }, spills);
     }
 
-    private static CellSnapshot NormalizeHostError(CellSnapshot cell) =>
-        cell.Value is { Kind: CellValueKind.Error, ErrorCode: CellErrorCode.Cycle or CellErrorCode.Script }
-            ? new(CellContent.FromLiteral(CellValue.FromError(CellErrorCode.Value), cell.Content.StyleId)) : cell;
+    private static CellValue PortableValue(CellValue value) =>
+        value is { Kind: CellValueKind.Error, ErrorCode: CellErrorCode.Cycle or CellErrorCode.Script }
+            ? CellValue.FromError(CellErrorCode.Value) : value;
 }

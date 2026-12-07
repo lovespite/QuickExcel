@@ -6,9 +6,9 @@ internal static class FormulaSpillSafety
 {
     public static WorkbookSnapshot DropDerivedAfterStructure(WorkbookSnapshot snapshot) => snapshot.WithSheets(snapshot.Sheets.Select(sheet =>
     {
-        if (!sheet.Cells.Values.Any(c => c.SpillOwner is not null)) return sheet;
+        if (!sheet.HasSpills) return sheet;
         var cells = sheet.Cells.ToBuilder();
-        foreach (var (position,cell) in sheet.Cells)
+        foreach (var (position,cell) in sheet.Cells.EnumerateSpecialCells())
             if (cell.SpillOwner is not null)
             {
                 if (cell.Content.StyleId == sheet.GetInheritedStyleId(position.Row,position.Column)) cells.Remove(position);
@@ -21,9 +21,10 @@ internal static class FormulaSpillSafety
     {
         foreach (var sheet in before.Sheets)
         {
+            if (!sheet.HasSpills) continue;
             var next = after.Sheets.FirstOrDefault(s => s.Id == sheet.Id);
             if (next is null) continue;
-            foreach (var (position, cell) in sheet.Cells)
+            foreach (var (position, cell) in sheet.Cells.EnumerateSpecialCells())
             {
                 if (cell.SpillOwner is not { } owner) continue;
                 var anchor = sheet.GetCell(owner.Row, owner.Column);

@@ -52,7 +52,7 @@ public sealed class WorkbookDependencyIndex
         var depthCheck = new Stack<(FormulaNode Node, int Depth)>();
         var order = 0; var referenceCount = 0;
         foreach (var sheet in snapshot.Sheets)
-        foreach (var (position, cell) in sheet.Cells.Where(p =>
+        foreach (var (position, cell) in sheet.Cells.EnumerateSpecialCells().Where(p =>
             { check(); return p.Value.Content.Kind == CellContentKind.Formula; }).OrderBy(p => p.Key.Row).ThenBy(p => p.Key.Column))
         {
             check();

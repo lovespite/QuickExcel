@@ -49,9 +49,31 @@ public sealed partial class MainWindow
             var sheet = new WorksheetSnapshot(id, "网格", cells, rows: new Dictionary<int, RowMetadata> { [2] = new(Hidden: true) },
                 mergedCells: ["A1:C2"], view: new WorksheetView { FrozenRows = 1, FrozenColumns = 1, PaneTopLeftCell = new(1, 1) });
             var snapshot = new WorkbookSnapshot(Guid.NewGuid(), 0, ExcelDateSystem.Windows1900, [sheet], styles: [new(), new() { FillColor = "FFFF0000" }]);
-            var path = Path.Combine(directory, "grid.xlsq"); new TypedWorkbookStorage().Save(path, snapshot); await OpenPathAsync(path);
-            _grid.ScrollTo(40, 15);
-            var rendered = await Capture("frozen-merge");
+            var path = Path.Combine(directory, "grid.xlsq"); new TypedWorkbookStorage().Save(path, snapshot);
+            var reads = new List<(int Row, int First, int Count)>();
+            void ReadContent(int row, int first, int count)
+            {
+                if (_grid.Sheet.Id == id) reads.Add((row, first, count));
+            }
+            string rendered;
+            _grid.ContentCellsRead += ReadContent;
+            try
+            {
+                await OpenPathAsync(path);
+                _grid.ScrollTo(40, 15);
+                rendered = await Capture("frozen-merge");
+                Check(reads.Any(r => r.Count > 1) && reads.All(r => r.Row != 2 &&
+                    (r.Row > 1 || r.First >= 3 || r is (0, 0, 1))),
+                    "Drawing batches adjacent ordinary cells, skips the hidden row and reads merged content only at its anchor");
+                reads.Clear();
+                var paints = _grid.ContentRenderCount;
+                var recorded = _grid.CellDrawingCount;
+                _grid.ScrollTo(40, 15);
+                await Capture("cached-frozen-merge");
+                Check(_grid.ContentRenderCount > paints && reads.Count == 0 && _grid.CellDrawingCount == recorded,
+                    "Repainting the same viewport replays pictures without reading any cell payload");
+            }
+            finally { _grid.ContentCellsRead -= ReadContent; }
             using (var bitmap = SKBitmap.Decode(rendered))
             {
                 foreach (var (x, y) in new[] { (75, 40), (235, 40), (75, 68), (235, 68) })

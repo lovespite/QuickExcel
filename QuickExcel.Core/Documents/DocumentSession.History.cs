@@ -38,7 +38,7 @@ public sealed partial class DocumentSession
             {
                 if (!Versions.TryGetValue(sheet.Id, out var version)) return sheet;
                 var cells = sheet.Cells.ToBuilder();
-                foreach (var (p, cell) in sheet.Cells)
+                foreach (var (p, cell) in sheet.Cells.EnumerateSpecialCells())
                     if (Scalar(cell) && CacheVersion.Of(cell.Calculation!) != version)
                         cells[p] = new(cell.Content, scalars.Share(version.Apply(cell.Calculation!, version.State)));
                 return sheet.WithCells(cells.ToImmutable());
@@ -49,7 +49,7 @@ public sealed partial class DocumentSession
         {
             hasScalars = false;
             CacheVersion? common = null;
-            foreach (var cell in sheet.Cells.Values)
+            foreach (var (_, cell) in sheet.Cells.EnumerateSpecialCells())
             {
                 if (!Scalar(cell)) continue;
                 hasScalars = true;
@@ -83,7 +83,7 @@ public sealed partial class DocumentSession
                 var basis = previous?.Stored.Sheets.FirstOrDefault(s => s.Id == sheet.Id);
                 if (basis is null || ReferenceEquals(sheet.Cells, basis.Cells))
                 {
-                    foreach (var cell in sheet.Cells.Values)
+                    foreach (var (_, cell) in sheet.Cells.EnumerateSpecialCells())
                     {
                         full.Count(cell);
                         if (basis is null) added.Count(cell);
@@ -96,7 +96,7 @@ public sealed partial class DocumentSession
                 {
                     // No scalar results to compact. Keep the command's own map,
                     // especially for large literal-only imports and structural edits.
-                    foreach (var (p, cell) in sheet.Cells)
+                    foreach (var (p, cell) in sheet.Cells.EnumerateSpecialCells())
                         if (full.Count(cell) && !ReferenceEquals(cell, basis.Cells.GetValueOrDefault(p)))
                             added.Count(cell);
                     continue;
@@ -106,11 +106,20 @@ public sealed partial class DocumentSession
                 var shared = false;
                 var needsVersion = false;
                 var changedFormulas = 0;
-                using var old = basis.Cells.GetEnumerator();
-                foreach (var (p, current) in sheet.Cells)
+                using var old = basis.Cells.EnumerateViews().GetEnumerator();
+                foreach (var (p, view) in sheet.Cells.EnumerateViews())
                 {
-                    var prior = old.MoveNext() && old.Current.Key == p ? old.Current.Value : basis.Cells.GetValueOrDefault(p);
-                    if (prior is null) inserted++;
+                    var priorView = old.MoveNext() && old.Current.Key == p ? old.Current.Value : basis.Cells.GetView(p);
+                    if (!priorView.Present) inserted++;
+                    if (view.SpecialCell is not { } current)
+                    {
+                        if (!priorView.Present || priorView.SpecialCell is not null || view.StyleId != priorView.StyleId ||
+                            view.Value != priorView.Value || (view.Value.Kind == CellValueKind.Number &&
+                            BitConverter.DoubleToInt64Bits(view.Value.NumberValue) != BitConverter.DoubleToInt64Bits(priorView.Value.NumberValue)))
+                            builder[p] = view.ToSnapshot()!;
+                        continue;
+                    }
+                    var prior = priorView.SpecialCell;
                     if (ReferenceEquals(prior, current))
                     {
                         full.Count(current);

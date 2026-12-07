@@ -62,7 +62,7 @@ public sealed partial class TypedWorkbookStorage
         var staleCount = 0;
         var richCount = 0;
         foreach (var sheet in snapshot.Sheets)
-        foreach (var (position, cell) in sheet.Cells.OrderBy(p => p.Key.Row).ThenBy(p => p.Key.Column))
+        foreach (var (position, cell) in sheet.Cells.EnumerateSpecialCells().OrderBy(p => p.Key.Row).ThenBy(p => p.Key.Column))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (cell.Content.RichText is { } rich)

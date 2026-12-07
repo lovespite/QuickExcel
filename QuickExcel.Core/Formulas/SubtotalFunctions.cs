@@ -8,7 +8,7 @@ public static class SubtotalFunctions
     public static bool HasUnmodeledFilters(WorkbookSnapshot book) => book.FileState?.CompatibilityDiagnostics.Any(d =>
         d.Feature.Contains("autoFilter", StringComparison.OrdinalIgnoreCase) || d.Feature.Contains("table", StringComparison.OrdinalIgnoreCase)) == true;
     public static bool Contains(FormulaNode expression) => FormulaSyntax.Walk(expression).OfType<FunctionNode>().Any(f => f.Name == "SUBTOTAL");
-    public static bool Present(WorkbookSnapshot book) => book.Sheets.SelectMany(s => s.Cells.Values).Where(c => c.Content.Kind == CellContentKind.Formula)
+    public static bool Present(WorkbookSnapshot book) => book.Sheets.Where(s => s.HasFormulas).SelectMany(s => s.Cells.EnumerateSpecialCells().Select(p => p.Value)).Where(c => c.Content.Kind == CellContentKind.Formula)
         .Select(c => c.Content.FormulaText).Concat(book.DefinedNames.Select(n => n.Formula)).Any(f =>
         { try { return Contains(FormulaSyntax.Parse(f)); } catch (FormatException) { return false; } });
     public static IEnumerable<ReferenceNode> FilterDependencies(FormulaNode expression, WorkbookSnapshot book)

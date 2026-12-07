@@ -100,7 +100,7 @@ public static partial class DatabaseTransfer
     {
         var columns = reader.FieldCount;
         if (columns is <= 0 or > WorkbookLimits.MaxColumns) throw new InvalidDataException(MessageText.Get("数据库结果列数超出工作表限制。"));
-        var cells = new Dictionary<CellPosition, CellSnapshot>();
+        var cells = WorksheetCellStore.Empty.ToBuilder();
         var notices = new HashSet<string>();
         var row = headers ? 1 : 0;
         long textBytes = 0;
@@ -148,7 +148,7 @@ public static partial class DatabaseTransfer
         }
         if (string.IsNullOrWhiteSpace(safeName)) safeName = "Data";
         var book = new WorkbookSnapshot(Guid.NewGuid(), 0, ExcelDateSystem.Windows1900,
-            [new(SheetId.New(), safeName, cells)], styles: [new(), new() { NumberFormatId = 164, NumberFormatCode = "yyyy-mm-dd hh:mm:ss" }],
+            [new(SheetId.New(), safeName, cells.ToImmutable())], styles: [new(), new() { NumberFormatId = 164, NumberFormatCode = "yyyy-mm-dd hh:mm:ss" }],
             scriptModules: ScriptModuleSet.Single("", ScriptModuleSet.CurrentApiVersion));
         return new(book, row - (headers ? 1 : 0), columns, notices.ToArray());
 
@@ -160,7 +160,7 @@ public static partial class DatabaseTransfer
                 textBytes += Encoding.UTF8.GetByteCount(value.TextValue);
                 if (textBytes > MaximumTextBytes) throw new InvalidDataException(MessageText.Get("数据库结果文本超过 64 MiB 限制。"));
             }
-            cells.Add(new(r, c), new(CellContent.FromLiteral(value, style)));
+            cells.TryAddLiteral(new(r, c), value, style);
         }
     }
 

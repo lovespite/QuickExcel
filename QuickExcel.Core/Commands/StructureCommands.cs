@@ -176,7 +176,7 @@ internal static class StructureEdits
             throw new NotSupportedException(MessageText.Get("含超链接/批注的工作簿尚不能安全变换链接目标或批注绘图；结构操作和排序未应用。值、样式和尺寸仍可编辑。"));
         if (snapshot.FileState is null) return;
         foreach (var sheet in snapshot.Sheets)
-        foreach (var (position, cell) in sheet.Cells.Where(p => p.Value.Content.Kind == CellContentKind.Formula))
+        foreach (var (position, cell) in sheet.Cells.EnumerateSpecialCells().Where(p => p.Value.Content.Kind == CellContentKind.Formula))
         {
             try
             {
@@ -232,7 +232,7 @@ internal static class StructureEdits
         return StructureEdits.TransformAt(snapshot, Transform, (sheet, cells) =>
         {
             if (sheet.Id != target.Id) return sheet.WithCells(cells);
-            var relocated = ImmutableDictionary.CreateBuilder<CellPosition, CellSnapshot>();
+            var relocated = WorksheetCellStore.Empty.ToBuilder();
             foreach (var (p, cell) in cells)
             {
                 var next = position(axis == SheetAxis.Row ? p.Row : p.Column);
@@ -309,11 +309,11 @@ internal static class StructureEdits
     }
 
     internal static WorkbookSnapshot Transform(WorkbookSnapshot snapshot, Func<FormulaNode, SheetId, FormulaNode> transform,
-        Func<WorksheetSnapshot, ImmutableDictionary<CellPosition, CellSnapshot>, WorksheetSnapshot>? finish = null)
+        Func<WorksheetSnapshot, WorksheetCellStore, WorksheetSnapshot>? finish = null)
         => TransformAt(snapshot, (node, context, _) => transform(node, context), finish);
 
     internal static WorkbookSnapshot TransformAt(WorkbookSnapshot snapshot, Func<FormulaNode, SheetId, CellPosition?, FormulaNode> transform,
-        Func<WorksheetSnapshot, ImmutableDictionary<CellPosition, CellSnapshot>, WorksheetSnapshot>? finish = null)
+        Func<WorksheetSnapshot, WorksheetCellStore, WorksheetSnapshot>? finish = null)
     {
         RequireTransformableFunctions(snapshot);
         string Formula(string text, SheetId context, CellPosition? position)
@@ -334,7 +334,7 @@ internal static class StructureEdits
         var sheets = snapshot.Sheets.Select(sheet =>
         {
             var cells = sheet.Cells.ToBuilder();
-            foreach (var (p, cell) in sheet.Cells)
+            foreach (var (p, cell) in sheet.Cells.EnumerateSpecialCells())
             {
                 if (cell.Content.Kind != CellContentKind.Formula) continue;
                 var formula = Formula(cell.Content.FormulaText, sheet.Id, p);

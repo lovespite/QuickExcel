@@ -59,7 +59,7 @@ public sealed class DeleteCellsCommand(SheetId sheetId, CellRectangle range, Cel
         var transformed = StructureEdits.Transform(snapshot, Transform, (sheet, cells) =>
         {
             if (sheet.Id != sheetId) return sheet.WithCells(cells);
-            var relocated = ImmutableDictionary.CreateBuilder<CellPosition, CellSnapshot>();
+            var relocated = WorksheetCellStore.Empty.ToBuilder();
             foreach (var (position, cell) in cells)
             {
                 if (Position(position) is not { } destination) continue;
@@ -141,7 +141,7 @@ public sealed class DeleteCellsCommand(SheetId sheetId, CellRectangle range, Cel
         return result;
     }
 
-    private void MoveInheritedStyles(WorksheetSnapshot sheet, WorksheetSnapshot target, ImmutableDictionary<CellPosition, CellSnapshot>.Builder cells)
+    private void MoveInheritedStyles(WorksheetSnapshot sheet, WorksheetSnapshot target, WorksheetCellStore.Builder cells)
     {
         var indexes = Horizontal ? sheet.Columns.Where(p => p.Value.StyleId != 0).Select(p => p.Key)
             : sheet.Rows.Where(p => p.Value.ApplyStyle).Select(p => p.Key);

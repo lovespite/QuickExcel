@@ -58,7 +58,7 @@ public static class OfficeDrawingClipboardCodec
             throw new NotSupportedException("外部筛选图表的隐藏数据不在剪贴板缓存中；请选择粘贴为图片，或在源应用取消图表筛选后复制。");
         if (package.Parts[chartPath].Length > 512 * 1024) throw new InvalidDataException("图表定义超过 512 KiB。");
         var dateSystem = (string?)xml.Element(C + "date1904")?.Attribute("val") switch { null or "0" or "false" => ExcelDateSystem.Windows1900, "1" or "true" => ExcelDateSystem.Mac1904, _ => throw new InvalidDataException("图表日期系统无效。") };
-        var data = new WorksheetSnapshot(SheetId.New(), "图表数据"); var cells = new Dictionary<CellPosition, CellSnapshot>();
+        var data = new WorksheetSnapshot(SheetId.New(), "图表数据"); var cells = WorksheetCellStore.Empty.ToBuilder();
         var styles = new List<StyleDefinition> { new() }; var mapped = new Dictionary<string, (string Formula, string Cache)>();
         var literalIndex = 0;
         foreach (var literal in xml.Descendants().Where(e => e.Name == C + "numLit" || e.Name == C + "strLit").ToArray())
@@ -94,7 +94,7 @@ public static class OfficeDrawingClipboardCodec
             }
             var style = new StyleDefinition { NumberFormatCode = numeric ? cache.Element(C + "formatCode")?.Value ?? "General" : "General" };
             var styleId = styles.IndexOf(style); if (styleId < 0) { styleId = styles.Count; styles.Add(style); }
-            for (var i = 0; i < count; i++) cells.Add(new(i, column), new(CellContent.FromLiteral(values[i], styleId)));
+            for (var i = 0; i < count; i++) cells.TryAddLiteral(new(i, column), values[i], styleId);
             original.Value = FormulaSyntax.Print(new ReferenceNode(data.Name, 0, column, count - 1, column, true, true, true, true, IsRange: count > 1)).TrimStart('=');
             mapped.Add(key, (original.Value, cacheText));
         }
@@ -129,7 +129,7 @@ public static class OfficeDrawingClipboardCodec
         var worksheet = new XElement(Main + "worksheet", new XElement(Main + "drawing", new XAttribute(Rel + "id", "drawing")));
         parts[sheetPath] = XmlBytes(new(worksheet)); parts[RelationshipPart(sheetPath)] = XmlBytes(new(new XElement(PackageRel + "Relationships", Relationship("drawing", "drawing", "../" + drawingPath))));
         var parsed = new XlsxPackage(Zip(parts), Budget(), 132);
-        data = new(data.Id, data.Name, cells);
+        data = new(data.Id, data.Name, cells.ToImmutable());
         var charts = XlsxCharts.Read(parsed, drawingPath, sheetPath, worksheet, data);
         if (charts.Length != 1 || parsed.Issues.Count > 0) throw new NotSupportedException("此图表无法完整转换为可编辑图表；请选择粘贴为图片。" + string.Join("；", parsed.Issues));
         data = data.WithData(data.Data with { Charts = charts });

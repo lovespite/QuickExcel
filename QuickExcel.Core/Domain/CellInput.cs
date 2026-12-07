@@ -55,20 +55,24 @@ public static class CellInput
     public static string EditText(WorkbookSnapshot snapshot, WorksheetSnapshot sheet, int row, int column)
     {
         if (QuickExcel.Core.ProtectionSafety.HidesFormula(snapshot, sheet, row, column)) return "";
-        var cell = sheet.GetCell(row,column);
-        if (cell?.SpillOwner is { } owner)
+        var cell = sheet.ReadCell(row, column);
+        if (cell.SpillOwner is { } owner)
         {
             if (owner.SheetId != sheet.Id || QuickExcel.Core.ProtectionSafety.HidesFormula(snapshot,sheet,owner.Row,owner.Column)) return "";
-            cell = sheet.GetCell(owner.Row,owner.Column);
+            cell = sheet.ReadCell(owner.Row, owner.Column);
         }
-        return cell is null ? "" : EditText(cell.Content);
+        return cell.SpecialCell is { } special ? EditText(special.Content) : EditLiteral(cell.Value);
     }
 
     public static string EditText(CellContent content)
     {
         ArgumentNullException.ThrowIfNull(content);
         if (content.Kind == CellContentKind.Formula) return content.FormulaText;
-        var value = content.LiteralValue;
+        return EditLiteral(content.LiteralValue);
+    }
+
+    private static string EditLiteral(CellValue value)
+    {
         if (value.Kind != CellValueKind.Text) return DisplayText(value);
         var text = value.TextValue;
         var parsed = Parse(text);

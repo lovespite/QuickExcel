@@ -30,7 +30,7 @@ public static class SelectionStatistics
         }
         var count = 0; var numbers = 0; var errors = 0; var old = 0; var missing = 0; var visited = 0; var comparisons = 0;
         double sum = 0, compensation = 0, mean = 0;
-        foreach (var (position, cell) in sheet.Cells)
+        foreach (var (position, cell) in sheet.Cells.EnumerateViews())
         {
             cancellationToken.ThrowIfCancellationRequested(); visited++;
             var selected = false;
@@ -40,7 +40,7 @@ public static class SelectionStatistics
                 if (range.Contains(position.Row, position.Column)) { selected = true; break; }
             }
             if (!selected || sheet.Rows.GetValueOrDefault(position.Row)?.Hidden == true || sheet.Columns.GetValueOrDefault(position.Column)?.Hidden == true || filteredRow?.Invoke(position.Row) == true) continue;
-            if (cell.Content.Kind == CellContentKind.Formula)
+            if (cell.ContentKind == CellContentKind.Formula)
             {
                 if (cell.Calculation?.Value is null) { missing++; continue; }
                 if (cell.Calculation.InputRevision != snapshot.Revision || cell.Calculation.State is not (CalculationState.Fresh or CalculationState.Error)) old++;

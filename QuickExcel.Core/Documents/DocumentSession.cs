@@ -571,7 +571,7 @@ public sealed partial class DocumentSession : IDisposable
             if (!sheet.HasFormulas && !sheet.HasSpills) return sheet;
             var cells = sheet.Cells.ToBuilder();
             var changed = false;
-            foreach (var (position, cell) in sheet.Cells)
+            foreach (var (position, cell) in sheet.Cells.EnumerateSpecialCells())
             {
                 if (cell.Content.Kind != CellContentKind.Formula && cell.SpillOwner is null) continue;
                 if (cell.SpillOwner is { } owner && sheet.GetCell(owner.Row, owner.Column)?.Content.Kind != CellContentKind.Formula)
@@ -610,7 +610,7 @@ public sealed partial class DocumentSession : IDisposable
         {
             var currentSheet = current.GetSheet(sheet.Id);
             var cells = sheet.Cells.ToBuilder();
-            foreach (var (position, cell) in sheet.Cells)
+            foreach (var (position, cell) in sheet.Cells.EnumerateSpecialCells())
                 if (cell.Content.Kind == CellContentKind.Formula || cell.SpillOwner is not null)
                     cells[position] = new(cell.Content, currentSheet.GetCell(position.Row, position.Column)?.Calculation, cell.SpillOwner);
             return sheet.WithCells(cells.ToImmutable());
@@ -624,8 +624,8 @@ public sealed partial class DocumentSession : IDisposable
         var scalars = new ScalarCalculations();
         return snapshot.WithSheets(snapshot.Sheets.Select(sheet =>
         {
-            ImmutableDictionary<CellPosition, CellSnapshot>.Builder? cells = null;
-            foreach (var (position, cell) in sheet.Cells)
+            WorksheetCellStore.Builder? cells = null;
+            foreach (var (position, cell) in sheet.Cells.EnumerateSpecialCells())
                 if ((cell.Content.Kind == CellContentKind.Formula || cell.SpillOwner is not null) && cell.Calculation is { } cache)
                 {
                     var carried = scalars.Share(cache.InputRevision == previousRevision && cache.State is CalculationState.Fresh or CalculationState.Error

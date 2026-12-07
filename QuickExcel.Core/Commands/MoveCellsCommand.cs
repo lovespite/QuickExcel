@@ -185,7 +185,7 @@ public sealed class MoveCellsCommand(SheetId sourceSheet, CellPosition first, Ce
     }
 
     private void MoveInheritedBlankStyles(WorksheetSnapshot source, WorksheetSnapshot target, CellRectangle output,
-        ImmutableDictionary<CellPosition, CellSnapshot>.Builder cells)
+        WorksheetCellStore.Builder cells)
     {
         static bool HasStyle(WorksheetSnapshot sheet, CellRectangle range) =>
             sheet.Rows.Any(p => p.Key >= range.Top && p.Key <= range.Bottom && p.Value.ApplyStyle && p.Value.StyleId != 0) ||

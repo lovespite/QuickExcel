@@ -14,8 +14,8 @@ public sealed partial class WorkbookGrid
         int Other(CellPosition position) => isRow ? position.Column : position.Row;
         // Sort only stored cells in the requested axis. Walk merge intervals alongside
         // them, avoiding a scan of every empty cell or every merge for each value.
-        var cells = sheet.Cells.Where(p => (isRow ? p.Key.Row : p.Key.Column) == index &&
-            _rows.Cell(p.Key.Row) is not null && _columns.Cell(p.Key.Column) is not null).OrderBy(p => Other(p.Key));
+        var positions = sheet.Cells.Keys.Where(p => (isRow ? p.Row : p.Column) == index &&
+            _rows.Cell(p.Row) is not null && _columns.Cell(p.Column) is not null).OrderBy(Other);
         var merges = sheet.MergedCells.Select(CellRectangle.Parse)
             .Where(m => isRow ? index >= m.Top && index <= m.Bottom : index >= m.Left && index <= m.Right)
             .Select(m => (First: isRow ? m.Left : m.Top, Last: isRow ? m.Right : m.Bottom)).OrderBy(m => m.First).ToArray();
@@ -24,20 +24,21 @@ public sealed partial class WorkbookGrid
         var scaleX = (TopLevel.GetTopLevel(this)?.RenderScaling ?? 1) * _zoom;
         var scaleY = scaleX;
         var cache = new Dictionary<(string Text, StyleDefinition Style, double Width, RichCellText? Rich, int IconWidth), double>();
-        foreach (var (position, _) in cells)
+        foreach (var position in positions)
         {
             var other = Other(position);
             while (mergeIndex < merges.Length && merges[mergeIndex].Last < other) mergeIndex++;
             if (mergeIndex < merges.Length && merges[mergeIndex].First <= other) continue;
-            var style = ResolveStyle?.Invoke(_snapshot!, sheet, position.Row, position.Column) ?? _snapshot!.Styles[sheet.GetStyleId(position.Row, position.Column)];
-            var value = CellDisplayFormatter.Format(sheet.GetCell(position.Row, position.Column)!.Value, style, _snapshot!.DateSystem);
+            var cell = sheet.ReadCell(position.Row, position.Column);
+            var style = ResolveStyle?.Invoke(_snapshot!, sheet, position.Row, position.Column) ?? _snapshot!.Styles[cell.StyleId];
+            var value = CellDisplayFormatter.Format(cell.Value, style, _snapshot!.DateSystem);
             var visual = ResolveConditionalVisual?.Invoke(_snapshot!, sheet, position.Row, position.Column);
             var iconWidth = visual?.Icon is null ? 0 : 21;
             if (visual?.HideValue == true) value = "";
             if (value.Length == 0 && iconWidth == 0) continue;
             style = style with { FontName = style.FontName ?? "Microsoft YaHei UI" };
             var width = isRow ? DrawingGeometry.ColumnSize(sheet, position.Column) : 0;
-            var rich = sheet.GetCell(position.Row, position.Column)?.Content.RichText;
+            var rich = cell.RichText;
             var key = (value, style, width, rich, iconWidth);
             if (!cache.TryGetValue(key, out var size))
             {

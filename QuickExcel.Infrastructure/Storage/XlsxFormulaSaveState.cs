@@ -18,7 +18,7 @@ internal static class XlsxFormulaSaveState
             var sheet = snapshot.Sheets[i];
             var part = bindings[i].Part;
             var owned = new HashSet<CellPosition>();
-            foreach (var (position, cell) in sheet.Cells)
+            foreach (var (position, cell) in sheet.Cells.EnumerateSpecialCells())
             {
                 cancellation.ThrowIfCancellationRequested();
                 if (cell.Content.Kind != CellContentKind.Formula) continue;
