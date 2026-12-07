@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using QuickExcel.Calculation;
 using QuickExcel.Domain;
 using QuickExcel.Formulas;
@@ -310,6 +311,51 @@ public sealed class M3CalculationTests
         Assert.False(session.TryCommitCalculation(old));
         var result = calculator.Calculate(session.BeginCalculation());
         Assert.Equal(CellValue.FromNumber(3), C(result, sheet).Value);
+    }
+
+    [Fact]
+    public void ClosingSessionReleasesCachedCalculationWhileCalculatorRemainsAlive()
+    {
+        var calculator = new WorkbookCalculator(new NoScripts());
+        var (snapshot, result) = CalculateAndClose(calculator);
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true);
+        Assert.False(snapshot.TryGetTarget(out _));
+        Assert.False(result.TryGetTarget(out _));
+        GC.KeepAlive(calculator);
+
+        // Return only weak references so test locals cannot keep the closed workbook alive.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static (WeakReference<WorkbookSnapshot>, WeakReference<CalculationResult>) CalculateAndClose(WorkbookCalculator calculator)
+        {
+            using var session = new DocumentSession(Book(Sheet("Closed", (0, 0, F("=2+3")))), calculator: calculator);
+            var request = session.BeginCalculation();
+            var result = calculator.Calculate(request);
+            Assert.True(session.TryCommitCalculation(result));
+            return (new(request.Snapshot), new(result));
+        }
+    }
+
+    [Fact]
+    public void ClosingAnotherSessionPreservesIncrementalResultsAndRejectsItsLateRequest()
+    {
+        var calculator = new WorkbookCalculator(new NoScripts());
+        var sheet = Sheet("Current", (0, 0, N(1)), (0, 1, F("=A1+1")), (0, 2, F("=7")));
+        using var current = new DocumentSession(Book(sheet), calculator: calculator);
+        CalculationRequest late;
+        using (var closing = new DocumentSession(Book(Sheet("Closing", (0, 0, F("=5")))), calculator: calculator))
+        {
+            Assert.True(closing.TryCommitCalculation(calculator.Calculate(closing.BeginCalculation())));
+            late = closing.BeginCalculation();
+            Assert.True(current.TryCommitCalculation(calculator.Calculate(current.BeginCalculation())));
+        }
+
+        Assert.ThrowsAny<OperationCanceledException>(() => calculator.Calculate(late));
+        current.Execute(new SetCellsCommand([new(new(sheet.Id, 0, 0), N(9).Content)]));
+        var result = calculator.Calculate(current.BeginCalculation());
+        Assert.Equal(1, result.Statistics!.EvaluatedCount);
+        Assert.Equal(1, result.Statistics.ReusedCount);
+        Assert.Equal(CellValue.FromNumber(10), C(result, sheet, 0, 1).Value);
+        Assert.True(current.TryCommitCalculation(result));
     }
 
     [Fact]

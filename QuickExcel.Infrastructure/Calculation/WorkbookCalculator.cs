@@ -15,6 +15,7 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
     private readonly IScriptRuntimeFactory _factory = runtimeFactory ?? throw new ArgumentNullException(nameof(runtimeFactory));
     private readonly object _gate = new();
     private Cache? _cache;
+    private CancellationTokenRegistration _cacheRegistration;
     private sealed record Cache(CalculationRequest Request, CalculationResult Result, WorkbookDependencyIndex? Plan,
         List<int>? EvaluationOrder);
 
@@ -246,12 +247,45 @@ public sealed class WorkbookCalculator(IScriptRuntimeFactory runtimeFactory) : I
         Check();
         var result = new CalculationResult(request.Stamp, cells, diagnostics)
         { Statistics = new(index.Nodes.Count, evaluated + index.CycleMembers.Count, reused, !reusable, timer.Elapsed) };
-        // A cancelled/failed round never becomes a reuse source. An older concurrent round cannot replace a newer cache.
-        if (!request.IsProvisional) lock (_gate)
-            if (_cache is null || _cache.Request.Stamp.SessionId != request.Stamp.SessionId
-                || _cache.Request.Stamp.CalculationGeneration <= request.Stamp.CalculationGeneration)
-                _cache = new(request, result, !request.ScriptsEnabled && index.CanReusePlan ? index : null, order ?? recordOrder);
+        if (!request.IsProvisional)
+            Remember(new(request, result, !request.ScriptsEnabled && index.CanReusePlan ? index : null, order ?? recordOrder), cancellationToken);
         return result;
+    }
+
+    private void Remember(Cache next, CancellationToken cancellationToken)
+    {
+        var stamp = next.Request.Stamp;
+        // The round token is cancelled on commit. The runtime lifetime spans successful
+        // rounds and ends when the document closes or its execution context is reset.
+        var lifetime = next.Request.RuntimeLifetime;
+        lock (_gate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lifetime.ThrowIfCancellationRequested();
+            if (_cache?.Request.Stamp is { } previous && previous.SessionId == stamp.SessionId
+                && previous.CalculationGeneration > stamp.CalculationGeneration) return;
+
+            _cache = next;
+            if (_cacheRegistration.Token == lifetime) return;
+            // A previous lifetime's callback may already be waiting for this lock.
+            _cacheRegistration.Unregister();
+            // A long-lived session should not keep a short-lived calculator alive.
+            _cacheRegistration = lifetime.UnsafeRegister(static (state, ended) =>
+            {
+                if (((WeakReference<WorkbookCalculator>)state!).TryGetTarget(out var calculator))
+                    calculator.ReleaseCache(ended);
+            }, new WeakReference<WorkbookCalculator>(this));
+        }
+    }
+
+    private void ReleaseCache(CancellationToken lifetime)
+    {
+        lock (_gate)
+        {
+            if (_cache?.Request.RuntimeLifetime != lifetime) return;
+            _cache = null;
+            _cacheRegistration = default;
+        }
     }
 
     private static IEnumerable<(CellAddress Address, bool FormulaChanged)> Changed(WorkbookSnapshot before, WorkbookSnapshot after, Action check)
