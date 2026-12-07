@@ -39,14 +39,24 @@ public sealed record CellContent
     public CellContent WithStyle(int styleId) => new(Kind, _literal, _formula, styleId, RichText, DynamicArray) { PhoneticProperties = PhoneticProperties };
     public CellContent WithFormula(string formula) => FromFormula(formula, StyleId, DynamicArray);
 
-    public static CellContent FromFormula(string formulaText, int styleId = 0, bool dynamicArray = false)
+    public static CellContent FromFormula(string formulaText, int styleId = 0, bool dynamicArray = false) =>
+        FromFormula(formulaText, out _, styleId, dynamicArray);
+
+    /// <summary>Also reports whether the decoded formula syntax used to infer array semantics could be parsed.</summary>
+    public static CellContent FromFormula(string formulaText, out bool syntaxParsed, int styleId = 0, bool dynamicArray = false)
     {
         ArgumentNullException.ThrowIfNull(formulaText);
         if (formulaText.Length < 2 || formulaText[0] != '=' || formulaText.AsSpan(1).IsWhiteSpace())
             throw new ArgumentException("A formula must start with '=' and contain an expression.", nameof(formulaText));
         // Parsing and binding are calculation concerns. Preserve even unsupported/malformed expressions.
         var decoded = QuickExcel.Formulas.ExcelFormulaNames.Decode(formulaText);
-        try { dynamicArray |= QuickExcel.Formulas.DynamicArrayFunctions.UsesArrays(QuickExcel.Formulas.FormulaSyntax.Parse(decoded)); }
+        syntaxParsed = false;
+        try
+        {
+            var parsed = QuickExcel.Formulas.FormulaSyntax.Parse(decoded);
+            syntaxParsed = true;
+            dynamicArray |= QuickExcel.Formulas.DynamicArrayFunctions.UsesArrays(parsed);
+        }
         catch (Exception error) when (error is FormatException or OverflowException) { }
         return new(CellContentKind.Formula, default, decoded, styleId, dynamicArray: dynamicArray);
     }

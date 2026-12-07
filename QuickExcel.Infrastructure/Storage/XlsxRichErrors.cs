@@ -126,8 +126,9 @@ internal static class XlsxRichErrors
 
     public static IReadOnlyDictionary<ErrorKey, int> Write(WorkbookSnapshot snapshot, Dictionary<string, byte[]> parts, XElement relationships, XElement types)
     {
-        var keys = snapshot.Sheets.SelectMany(s => s.Cells.OrderBy(p => p.Key.Row).ThenBy(p => p.Key.Column).Select(p => p.Value))
-            .Where(c => c.Value is { Kind: CellValueKind.Error, ErrorCode: CellErrorCode.Calculation or CellErrorCode.Spill }).Select(Key).Distinct().ToArray();
+        var keys = snapshot.Sheets.SelectMany(s => s.Cells
+            .Where(p => p.Value.Value is { Kind: CellValueKind.Error, ErrorCode: CellErrorCode.Calculation or CellErrorCode.Spill })
+            .OrderBy(p => p.Key.Row).ThenBy(p => p.Key.Column).Select(p => Key(p.Value))).Distinct().ToArray();
         var result = keys.Select((key,i) => KeyValuePair.Create(key,i + 1)).ToDictionary();
         if (keys.Length == 0) return result;
         void Part(string path, string type, string relation, XElement root)

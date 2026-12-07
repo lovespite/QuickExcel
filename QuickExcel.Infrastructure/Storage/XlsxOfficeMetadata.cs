@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Xml.Linq;
 using QuickExcel.Domain;
 using static QuickExcel.Storage.PackageIO;
@@ -10,6 +11,47 @@ namespace QuickExcel.Storage;
 /// identifiers and producer metadata are copied only from the matching original workbook/sheet.</summary>
 internal static class XlsxOfficeMetadata
 {
+    // Only the storage reader can associate a projection with a file state. A new state
+    // constructed by another caller (even for the same path) must inspect its own bytes.
+    private static readonly ConditionalWeakTable<WorkbookFileState, SourceHeaders> Headers = new();
+    internal static void Remember(WorkbookFileState state, SourceHeaders source) => Headers.Add(state, source);
+    internal static void Rebind(WorkbookFileState saved, WorkbookFileState verified)
+    {
+        if (Headers.TryGetValue(verified, out var source)) Remember(saved, source);
+    }
+    internal static bool? KnownStrict(WorkbookFileState state) =>
+        Headers.TryGetValue(state, out var source) ? source.IsStrict : null;
+
+    internal sealed class SourceHeaders(XElement workbook, int textVersion, bool isStrict)
+    {
+        // These detached fragments contain no worksheet rows, defined names, or package references.
+        private readonly Dictionary<string, XElement> _sheets = new(StringComparer.Ordinal);
+        internal XElement Workbook { get; } = ProjectWorkbook(workbook, textVersion);
+        internal bool IsStrict { get; } = isStrict;
+        internal XElement Sheet(string part) => _sheets[part];
+        internal void CaptureSheet(string part, XElement sheet)
+        {
+            var header = new XElement(sheet.Name, sheet.Attributes().Where(a => a.IsNamespaceDeclaration ||
+                a.Name == Mc + "Ignorable" || a.Name == Revision + "uid"));
+            if (sheet.Element(Main + "sheetPr")?.Element(Main + "tabColor") is { } color && Scalar(color, "theme") && color.Attribute("theme") is not null)
+                header.Add(new XElement(Main + "sheetPr", new XElement(color)));
+            _sheets.Add(part, header);
+        }
+
+        private static XElement ProjectWorkbook(XElement source, int textVersion)
+        {
+            var header = new XElement(source.Name, source.Attributes().Where(a => a.IsNamespaceDeclaration || a.Name == Mc + "Ignorable"),
+                source.Elements().Where(child => (child.Name == Main + "fileVersion" || child.Name == Mc + "AlternateContent" ||
+                    child.Name == Revision + "revisionPtr") && RecognizesChild(source, child)).Select(child => new XElement(child)));
+            if (source.Element(Main + "workbookPr")?.Attribute("codeName") is { } codeName)
+                header.Add(new XElement(Main + "workbookPr", new XAttribute(codeName)));
+            if (source.Element(Main + "bookViews") is { } views && views.Elements(Main + "workbookView").ToArray() is [var view])
+                header.Add(new XElement(views.Name, views.Attributes().Where(a => a.IsNamespaceDeclaration),
+                    new XElement(view.Name, view.Attributes().Where(a => a.IsNamespaceDeclaration || a.Name == Revision2 + "uid"))));
+            XlsxTextCompatibility.PreserveExtensions(source, header, textVersion, textVersion);
+            return header;
+        }
+    }
     internal static readonly XNamespace Mc = "http://schemas.openxmlformats.org/markup-compatibility/2006";
     internal static readonly XNamespace Ac = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac";
     private static readonly XNamespace X15 = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/main";
@@ -204,9 +246,9 @@ internal static class XlsxOfficeMetadata
             new XAttribute("sqref", error.Range.ToString()), ErrorFlags.Where(p => (error.Errors & p.Flag) != 0).Select(p => new XAttribute(p.Name, 1))))));
     }
 
-    internal static void EnsureDescentNamespace(XElement root)
+    private static void EnsureDescentNamespace(WorksheetSnapshot sheet, XElement root)
     {
-        if (!root.DescendantsAndSelf().Attributes(Ac + "dyDescent").Any()) return;
+        if (sheet.Data.DefaultRowDescent is null && !sheet.Rows.Values.Any(row => row.Descent is not null)) return;
         var prefix = BindNamespace(root, Ac, "x14ac");
         BindNamespace(root, Mc, "mc");
         var prefixes = ((string?)root.Attribute(Mc + "Ignorable") ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToList();
@@ -225,12 +267,18 @@ internal static class XlsxOfficeMetadata
     internal sealed class Writer
     {
         private readonly WorkbookFileState? _state;
+        private readonly SourceHeaders? _headers;
         private readonly XlsxPackage? _source;
         private readonly XElement? _workbook;
         internal Writer(WorkbookSnapshot snapshot, CancellationToken token)
         {
             _state = snapshot.FileState;
             if (_state is null) return;
+            if (Headers.TryGetValue(_state, out _headers))
+            {
+                _workbook = _headers.Workbook;
+                return;
+            }
             _source = new(_state.OriginalWorkbook.ToArray(), new(token));
             _workbook = _source.XmlPart(_source.RelatedByType("", "officeDocument", true)!).Root!;
         }
@@ -238,12 +286,13 @@ internal static class XlsxOfficeMetadata
         // Bindings are by original stable SheetId, never by mutable name or current ordinal.
         internal void WriteSheet(WorksheetSnapshot sheet, XElement root, bool hasTheme)
         {
-            if (_state is not null && _source is not null)
+            if (_state is not null)
             {
                 var index = Array.FindIndex(_state.OriginalModel.Sheets.ToArray(), s => s.Id == sheet.Id);
                 if (index >= 0 && index < _state.SheetParts.Length)
                 {
-                    var source = _source.XmlPart(_state.SheetParts[index].Part).Root!;
+                    var part = _state.SheetParts[index].Part;
+                    var source = _headers?.Sheet(part) ?? _source!.XmlPart(part).Root!;
                     var originalColor = source.Element(Main + "sheetPr")?.Element(Main + "tabColor");
                     if (hasTheme && originalColor?.Attribute("theme") is { } theme && Scalar(originalColor, "theme") &&
                         sheet.TabColor == _state.OriginalModel.Sheets[index].TabColor && root.Element(Main + "sheetPr")?.Element(Main + "tabColor") is { } color)
@@ -252,7 +301,7 @@ internal static class XlsxOfficeMetadata
                     CopyAttribute(source, root, Revision + "uid");
                 }
             }
-            EnsureDescentNamespace(root);
+            EnsureDescentNamespace(sheet, root);
         }
 
         internal void WriteWorkbook(XElement target, int textVersion)

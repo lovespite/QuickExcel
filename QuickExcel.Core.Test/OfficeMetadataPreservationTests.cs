@@ -136,6 +136,37 @@ public sealed class OfficeMetadataPreservationTests : IDisposable
     }
 
     [Fact]
+    public void SavedHeadersFollowVerifiedBytesAcrossRenameAndRepeatedSaves()
+    {
+        var path = Source();
+        var first = _storage.Open(path);
+        const string otherUid = "{00000000-0002-0000-0000-000000000000}";
+        Edit(path, "xl/worksheets/sheet1.xml", root => root.SetAttributeValue(Xr + "uid", otherUid));
+        var second = _storage.Open(path);
+        using var session = new DocumentSession(first);
+        session.Execute(new RenameSheetCommand(first.Sheets[0].Id, "First"));
+        var savedPath = Path.Combine(_folder, "first.xlsx");
+        var firstSave = _storage.SaveWithState(savedPath, session.Snapshot, false);
+        Assert.False(XlsxOfficeMetadata.KnownStrict(firstSave.FileState));
+        using var continued = new DocumentSession(session.Snapshot.WithFileState(firstSave.FileState));
+        continued.Execute(new RenameSheetCommand(first.Sheets[0].Id, "Again"));
+        _storage.Save(savedPath, continued.Snapshot);
+        Assert.Equal("{00000000-0001-0000-0000-000000000000}", (string?)Part(savedPath, "xl/worksheets/sheet1.xml").Attribute(Xr + "uid"));
+
+        using var other = new DocumentSession(second);
+        other.Execute(new RenameSheetCommand(second.Sheets[0].Id, "Second"));
+        var otherPath = Path.Combine(_folder, "second.xlsx");
+        _storage.Save(otherPath, other.Snapshot);
+        Assert.Equal(otherUid, (string?)Part(otherPath, "xl/worksheets/sheet1.xml").Attribute(Xr + "uid"));
+        var state = second.FileState!;
+        var unregistered = new WorkbookFileState(state.SourcePath, state.SourceFormatVersion, state.OriginalWorkbook,
+            state.OriginalModel, state.SheetParts, state.CompatibilityIssues);
+        Assert.Null(XlsxOfficeMetadata.KnownStrict(unregistered));
+        _storage.Save(otherPath, other.Snapshot.WithFileState(unregistered));
+        Assert.Equal(otherUid, (string?)Part(otherPath, "xl/worksheets/sheet1.xml").Attribute(Xr + "uid"));
+    }
+
+    [Fact]
     public void SheetCopyRenameAndReorderKeepSettingsWithoutDuplicatingIdentity()
     {
         var book = _storage.Open(Source()); var id = book.Sheets[0].Id;

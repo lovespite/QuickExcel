@@ -14,6 +14,7 @@ internal sealed class XlsxPackage
     private readonly HashSet<string> _used = new(StringComparer.Ordinal) { "[Content_Types].xml" };
     private readonly Dictionary<string, string> _types = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _sheetNames = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<string>> _shapeNames = new(StringComparer.Ordinal);
     private (string Part, string Range)? _sourceRange;
     private (string Part, string? Range, string Feature)? _readContext;
     private Dictionary<(string Part, string Range), CompatibilityDiagnostic[]> _sharedDiagnostics = [];
@@ -90,13 +91,13 @@ internal sealed class XlsxPackage
         _used.Add(path);
         if (!_xml.TryGetValue(path, out var result))
         {
-            result = Xml(Required(Parts, path), Budget);
+            result = Xml(Required(Parts, path), Budget, out var mayContainStrictNames);
             if (path == "_rels/.rels") IsStrict = result.Root?.Elements(PackageRel + "Relationship").Any(r =>
                 (string?)r.Attribute("Type") == "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument") == true;
             if (result.Root?.Name.LocalName == "workbook" && result.Root.Name.NamespaceName is "http://purl.oclc.org/ooxml/spreadsheetml/main" or "http://schemas.openxmlformats.org/spreadsheetml/2006/main" &&
                 (result.Root.Name.NamespaceName == XlsxStrict.StrictMain) != IsStrict)
                 throw new InvalidDataException("工作簿根命名空间与入口关系的 Strict/Transitional 类别不一致。");
-            _ = XlsxStrict.Map(result, false, Budget.Check);
+            if (mayContainStrictNames) XlsxStrict.Map(result, false, Budget.Check);
             _xml[path] = result;
         }
         return result;
@@ -181,17 +182,62 @@ internal sealed class XlsxPackage
         if (range is null && _sourceRange is { } source && source.Part == part) range = source.Range;
         Issues.Add(new CompatibilityDiagnostic("xlsx.unmodeled", CompatibilityKind.PreservedOnly, feature, message, part, sheetName ?? _sheetNames.GetValueOrDefault(part), range, TypeNamespace: typeNamespace));
     }
+    private HashSet<string> ShapeNames(string names)
+    {
+        if (!_shapeNames.TryGetValue(names, out var set))
+            _shapeNames.Add(names, set = names.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal));
+        return set;
+    }
     public void Shape(XElement element, string children, string attributes, string part)
     {
-        var childSet = children.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
-        var attributeSet = attributes.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
-        foreach (var child in element.Elements())
-            if ((child.Name.Namespace != element.Name.Namespace || !childSet.Contains(child.Name.LocalName)) &&
-                !IsKnownWorksheetExtensionList(element, child) && !XlsxOfficeMetadata.RecognizesChild(element, child))
-                Loss($"{part}: 未建模元素 {child.Name}", element.Name.LocalName + "/" + child.Name.LocalName, part, child,
-                    typeNamespace: child.Name.Namespace == element.Name.Namespace ? null : child.Name.NamespaceName);
-        foreach (var attribute in element.Attributes().Where(a => !a.IsNamespaceDeclaration))
-            if ((attribute.Name.NamespaceName.Length != 0 || !attributeSet.Contains(attribute.Name.LocalName)) && !XlsxOfficeMetadata.RecognizesAttribute(element, attribute))
+        var childSet = ShapeNames(children);
+        if (element.HasElements)
+            foreach (var child in element.Elements())
+                if (child.Name.Namespace != element.Name.Namespace || !childSet.Contains(child.Name.LocalName))
+                    CheckExtraChild(element, child, part);
+        CheckAttributes(element, attributes, part);
+    }
+
+    internal readonly record struct CellParts(XElement? Formula, XElement? Value, XElement? Inline, XElement? Extensions);
+
+    // Check singleton children while locating them. Foreign namespace lookalikes must
+    // still go through the compatibility diagnostics and never provide cell content.
+    public CellParts ReadCellParts(XElement element, string part)
+    {
+        XElement? formula = null, value = null, inline = null, extensions = null;
+        for (var node = element.FirstNode; node is not null; node = node.NextNode)
+        {
+            if (node is not XElement child) continue;
+            switch (child.Name.Namespace == Main ? child.Name.LocalName : null)
+            {
+                case "f": SetOnce(ref formula, child); break;
+                case "v": SetOnce(ref value, child); break;
+                case "is": SetOnce(ref inline, child); break;
+                case "extLst": SetOnce(ref extensions, child); break;
+                default: CheckExtraChild(element, child, part); break;
+            }
+        }
+        CheckAttributes(element, "r s t vm cm", part);
+        return new(formula, value, inline, extensions);
+
+        static void SetOnce(ref XElement? field, XElement child)
+        {
+            if (field is not null) throw new InvalidDataException("单元格内容存在重复定义。");
+            field = child;
+        }
+    }
+
+    private void CheckExtraChild(XElement element, XElement child, string part)
+    {
+        if (!IsKnownWorksheetExtensionList(element, child) && !XlsxOfficeMetadata.RecognizesChild(element, child))
+            Loss($"{part}: 未建模元素 {child.Name}", element.Name.LocalName + "/" + child.Name.LocalName, part, child,
+                typeNamespace: child.Name.Namespace == element.Name.Namespace ? null : child.Name.NamespaceName);
+    }
+    private void CheckAttributes(XElement element, string attributes, string part)
+    {
+        var attributeSet = ShapeNames(attributes);
+        for (var attribute = element.FirstAttribute; attribute is not null; attribute = attribute.NextAttribute)
+            if (!attribute.IsNamespaceDeclaration && (attribute.Name.NamespaceName.Length != 0 || !attributeSet.Contains(attribute.Name.LocalName)) && !XlsxOfficeMetadata.RecognizesAttribute(element, attribute))
                 Loss($"{part}: 未建模属性 {element.Name.LocalName}/@{attribute.Name}", element.Name.LocalName + "/@" + attribute.Name.LocalName, part, element,
                     typeNamespace: attribute.Name.NamespaceName.Length == 0 ? null : attribute.Name.NamespaceName);
     }

@@ -5,6 +5,16 @@ namespace QuickExcel.Core.Test;
 
 public sealed class XmlReadBudgetTests
 {
+    [Theory]
+    [InlineData("<worksheet><row xmlns:d='http://purl.oclc.org/ooxml/drawingml/main'><d:shade/></row></worksheet>", true)]
+    [InlineData("<Relationship Type='http://purl.oclc.org/ooxml/officeDocument/relationships/worksheet'/>", true)]
+    [InlineData("<row xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'><c><v>42</v></c></row>", false)]
+    public void StrictMappingIsConsideredForNestedNamespacesAndRelationshipValues(string xml, bool expected)
+    {
+        _ = PackageIO.Xml(Encoding.UTF8.GetBytes(xml), new(CancellationToken.None), out var shouldMap);
+        Assert.Equal(expected, shouldMap);
+    }
+
     [Fact]
     public void DenseWorksheetFitsWithinScaledXmlBudget()
     {

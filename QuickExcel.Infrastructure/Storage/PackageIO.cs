@@ -141,8 +141,11 @@ internal static class PackageIO
         return bytes;
     }
 
-    public static XDocument Xml(byte[] bytes, FileReadBudget budget)
+    public static XDocument Xml(byte[] bytes, FileReadBudget budget) => Xml(bytes, budget, out _);
+
+    public static XDocument Xml(byte[] bytes, FileReadBudget budget, out bool mayContainStrictNames)
     {
+        mayContainStrictNames = false;
         var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null,
             MaxCharactersInDocument = FileReadBudget.MaxFileBytes, IgnoreWhitespace = false };
         using (var input = new MemoryStream(bytes, false))
@@ -162,7 +165,15 @@ internal static class PackageIO
                 budget.Parse(nodeBytes + reader.Value.Length * 2L + reader.AttributeCount * 128L);
                 if (reader.NodeType == XmlNodeType.Element && reader.MoveToFirstAttribute())
                 {
-                    do { budget.Parse(reader.Value.Length * 2L); }
+                    do
+                    {
+                        var value = reader.Value;
+                        budget.Parse(value.Length * 2L);
+                        // Strict namespace declarations (including nested redeclarations)
+                        // and relationship Type URIs are both XML attribute values.
+                        if (!mayContainStrictNames && value.StartsWith(XlsxStrict.UriPrefix, StringComparison.Ordinal))
+                            mayContainStrictNames = true;
+                    }
                     while (reader.MoveToNextAttribute());
                     reader.MoveToElement();
                 }
@@ -202,6 +213,12 @@ internal static class PackageIO
     {
         using var output = new LimitedMemoryStream();
         using (var writer = XmlWriter.Create(output, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = false })) document.Save(writer);
+        return output.ToArray();
+    }
+    public static byte[] StreamXmlBytes(XStreamingElement root)
+    {
+        using var output = new LimitedMemoryStream();
+        using (var writer = XmlWriter.Create(output, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = false })) root.Save(writer);
         return output.ToArray();
     }
     public static byte[] Zip(IReadOnlyDictionary<string, byte[]> parts)

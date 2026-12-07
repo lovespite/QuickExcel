@@ -8,7 +8,8 @@ namespace QuickExcel.Storage;
 /// <summary>Explicit ISO Strict namespace/relationship mapping. Text values and external targets are never rewritten.</summary>
 internal static class XlsxStrict
 {
-    internal const string StrictMain = "http://purl.oclc.org/ooxml/spreadsheetml/main";
+    internal const string UriPrefix = "http://purl.oclc.org/ooxml/";
+    internal const string StrictMain = UriPrefix + "spreadsheetml/main";
     private const string StrictRel = "http://purl.oclc.org/ooxml/officeDocument/relationships";
     private const string StrictDrawing = "http://purl.oclc.org/ooxml/drawingml/main";
     private const string Drawing = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -70,8 +71,12 @@ internal static class XlsxStrict
         }
         return changed;
     }
-    internal static bool SourceIsStrict(WorkbookSnapshot snapshot, CancellationToken cancellationToken) =>
-        snapshot.FileState is { } source && new XlsxPackage(source.OriginalWorkbook.ToArray(), new(cancellationToken)).IsStrict;
+    internal static bool SourceIsStrict(WorkbookSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return snapshot.FileState is { } source && (XlsxOfficeMetadata.KnownStrict(source) ??
+            new XlsxPackage(source.OriginalWorkbook.ToArray(), new(cancellationToken)).IsStrict);
+    }
 
     internal static void PreserveVariant(WorkbookSnapshot snapshot, Dictionary<string, byte[]> parts, CancellationToken cancellationToken)
     {

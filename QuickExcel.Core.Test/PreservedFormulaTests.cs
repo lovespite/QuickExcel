@@ -64,6 +64,52 @@ public sealed class PreservedFormulaTests : IDisposable
     }
 
     [Fact]
+    public void MalformedExternalReferenceKeepsItsOriginalSourceAndLocation()
+    {
+        var path = Source("unknown");
+        const string part = "xl/worksheets/sheet1.xml", expression = "'[Other.xlsx]Data'!A1+";
+        var xml = XDocument.Load(new MemoryStream(Part(path, part)));
+        xml.Descendants(Main + "c").Single(c => (string?)c.Attribute("r") == "B1").Element(Main + "f")!.Value = expression;
+        ReplacePart(path, part, xml);
+        var book = _storage.Open(path);
+        Assert.Contains(book.FileState!.PreservedFormulas, p =>
+            p.Kind == PreservedFormulaKind.ExternalReference && p.Part == part && p.Cell == "B1" && p.Source == expression);
+    }
+
+    [Theory]
+    [InlineData("f")]
+    [InlineData("v")]
+    [InlineData("is")]
+    [InlineData("extLst")]
+    public void DuplicateCellChildrenAreRejected(string child)
+    {
+        var path = Source("unknown");
+        const string part = "xl/worksheets/sheet1.xml";
+        var xml = XDocument.Load(new MemoryStream(Part(path, part)));
+        var cell = xml.Descendants(Main + "c").Single(c => (string?)c.Attribute("r") == "B1");
+        var name = Main + child;
+        if (cell.Element(name) is null) cell.Add(new XElement(name));
+        cell.Add(new XElement(cell.Element(name)!));
+        ReplacePart(path, part, xml);
+        Assert.Throws<InvalidDataException>(() => _storage.Open(path));
+    }
+
+    [Fact]
+    public void ForeignCellValueRecordsLossWithoutReplacingTheModeledValue()
+    {
+        var path = Source("unknown");
+        const string part = "xl/worksheets/sheet1.xml", ns = "urn:quickexcel:unmodeled-test";
+        var xml = XDocument.Load(new MemoryStream(Part(path, part)));
+        var cell = xml.Descendants(Main + "c").Single(c => (string?)c.Attribute("r") == "A1");
+        cell.AddFirst(new XElement(XName.Get("v", ns), "42"));
+        ReplacePart(path, part, xml);
+        var book = _storage.Open(path);
+        Assert.Equal(CellValue.FromNumber(9), book.Sheets[0].GetCell(0, 0)!.Value);
+        Assert.Contains(book.FileState!.CompatibilityDiagnostics, d =>
+            d.Feature == "c/v" && d.Range == "A1" && d.TypeNamespace == ns);
+    }
+
+    [Fact]
     public void ReadOnlyPolicyRejectsEditingForgedCalculationAndLossyFormulaCopiesAtomically()
     {
         var path = Source("array"); var book = _storage.Open(path); var id = book.Sheets[0].Id; using var session = new DocumentSession(book);

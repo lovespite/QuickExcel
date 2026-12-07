@@ -291,6 +291,8 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
             // An original package can be retained byte-for-byte even for unsupported workbook features.
             var fileState = new WorkbookFileState(sourcePath, version, workbookBytes, originalModel, read.Bindings, issues,
                 version == 2 ? manifest!.RootElement.GetRawText() : null, state?.RootElement.GetRawText(), read.Diagnostics, read.PreservedFormulas, read.PreservedAttachments);
+            XlsxOfficeMetadata.Remember(fileState, read.OfficeMetadata);
+            if (!isPackage) VerifiedXlsxHashes.Add(fileState, Convert.ToHexString(SHA256.HashData(workbookBytes)));
             return new(documentId, revision, model.DateSystem, sheets, modules.PrimarySource, model.Styles, modules, fileState, names, activeSheet, model.Window, model.TextCompatibilityVersion, packageFiles, localStorage);
         }
         catch (Exception exception) when (exception is JsonException or System.Xml.XmlException or FormatException or OverflowException or ArgumentException or InvalidOperationException && exception is not WorkbookCompatibilityException)
@@ -474,10 +476,14 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
     // Use the saved capture as the baseline: XLSX import generates new sheet identities,
     // and serialization may normalize formulas or round dimensions. Neither replaces the
     // live model. Drop its old provenance so repeated saves do not retain prior packages.
-    private static WorkbookFileState SavedFileState(WorkbookSnapshot snapshot, WorkbookFileState verified) => new(
-        verified.SourcePath, verified.SourceFormatVersion, verified.OriginalWorkbook, snapshot.WithFileState(null),
-        verified.SheetParts, verified.CompatibilityIssues, verified.ManifestJson, verified.StateJson,
-        verified.CompatibilityDiagnostics, verified.PreservedFormulas, verified.PreservedAttachments);
+    private static WorkbookFileState SavedFileState(WorkbookSnapshot snapshot, WorkbookFileState verified, string? path = null)
+    {
+        var saved = new WorkbookFileState(path ?? verified.SourcePath, verified.SourceFormatVersion, verified.OriginalWorkbook, snapshot.WithFileState(null),
+            verified.SheetParts, verified.CompatibilityIssues, verified.ManifestJson, verified.StateJson,
+            verified.CompatibilityDiagnostics, verified.PreservedFormulas, verified.PreservedAttachments);
+        XlsxOfficeMetadata.Rebind(saved, verified);
+        return saved;
+    }
 
     internal void SaveRecoveryOverlay(string path, WorkbookSnapshot snapshot) =>
         WritePackage(path, snapshot, false, CancellationToken.None, null, recoveryOverlay: true);
@@ -537,7 +543,7 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
     public static IReadOnlyList<string> SaveIssues(WorkbookSnapshot snapshot)
     {
         snapshot = PrepareReadOnlyFormulaSave(snapshot, false);
-        return snapshot.FileState is { } state && !ContentEquals(snapshot, state.OriginalModel) ? state.CompatibilityIssues : [];
+        return snapshot.FileState is { CompatibilityIssues.Length: > 0 } state && !ContentEquals(snapshot, state.OriginalModel) ? state.CompatibilityIssues : [];
     }
     private static void GuardOriginal(string path, WorkbookSnapshot snapshot, bool discardUnsupported, bool overwriteOriginal = false)
     {
@@ -548,6 +554,7 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
 
     internal static bool ContentEquals(WorkbookSnapshot left, WorkbookSnapshot right, bool allowRowHeightRounding = false)
     {
+        if (ReferenceEquals(left, right)) return true;
         // Only post-write verification tolerates point/DIP floating point roundoff.
         // Change detection and unsupported-content preservation still use exact equality.
         bool SameHeight(double? a, double? b) => a == b || allowRowHeightRounding && a.HasValue && b.HasValue &&
@@ -564,17 +571,21 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
         for (var i = 0; i < left.Sheets.Length; i++)
         {
             var a = left.Sheets[i]; var b = right.Sheets[i];
+            if (ReferenceEquals(a, b)) continue;
             if (a.Name != b.Name || a.View != b.View || a.Visibility != b.Visibility || !a.Printing.ContentEquals(b.Printing) || !a.Annotations.ContentEquals(b.Annotations) || !a.Data.ContentEquals(b.Data, allowRowHeightRounding) || a.ShowGridLines != b.ShowGridLines || !SameHeight(a.DefaultRowHeight ?? 31, b.DefaultRowHeight ?? 31) || a.TabColor != b.TabColor ||
                 !a.MergedCells.SequenceEqual(b.MergedCells) || a.Cells.Count != b.Cells.Count || a.Rows.Count != b.Rows.Count || a.Columns.Count != b.Columns.Count || a.Images.Length != b.Images.Length) return false;
             if (a.Rows.Any(p => !b.Rows.TryGetValue(p.Key, out var value) || value.Hidden != p.Value.Hidden || value.Descent != p.Value.Descent || value.OutlineLevel != p.Value.OutlineLevel || value.Collapsed != p.Value.Collapsed || value.StyleId != p.Value.StyleId || value.ApplyStyle != p.Value.ApplyStyle ||
                     !SameHeight(value.Height, p.Value.Height)) || a.Columns.Any(p => !b.Columns.TryGetValue(p.Key, out var value) || value != p.Value)) return false;
-            foreach (var (position, cell) in a.Cells)
-                if (!b.Cells.TryGetValue(position, out var value) || !SameContent(cell.Content, value.Content) ||
-                    ((cell.Content.Kind == CellContentKind.Formula || cell.SpillOwner is not null) && cell.Calculation?.Value != value.Calculation?.Value) ||
-                    (cell.Calculation?.Array?.Rows ?? 1, cell.Calculation?.Array?.Columns ?? 1) != (value.Calculation?.Array?.Rows ?? 1, value.Calculation?.Array?.Columns ?? 1) ||
-                    cell.Calculation?.Array is { } leftArray && value.Calculation?.Array is { } rightArray && !leftArray.ContentEquals(rightArray) ||
-                    SpillSize(cell) != SpillSize(value) ||
-                    (cell.SpillOwner?.Row, cell.SpillOwner?.Column) != (value.SpillOwner?.Row, value.SpillOwner?.Column)) return false;
+            if (!ReferenceEquals(a.Cells, b.Cells))
+            {
+                foreach (var (position, cell) in a.Cells)
+                    if (!b.Cells.TryGetValue(position, out var value) || !SameContent(cell.Content, value.Content) ||
+                        ((cell.Content.Kind == CellContentKind.Formula || cell.SpillOwner is not null) && cell.Calculation?.Value != value.Calculation?.Value) ||
+                        (cell.Calculation?.Array?.Rows ?? 1, cell.Calculation?.Array?.Columns ?? 1) != (value.Calculation?.Array?.Rows ?? 1, value.Calculation?.Array?.Columns ?? 1) ||
+                        cell.Calculation?.Array is { } leftArray && value.Calculation?.Array is { } rightArray && !leftArray.ContentEquals(rightArray) ||
+                        SpillSize(cell) != SpillSize(value) ||
+                        (cell.SpillOwner?.Row, cell.SpillOwner?.Column) != (value.SpillOwner?.Row, value.SpillOwner?.Column)) return false;
+            }
             for (var image = 0; image < a.Images.Length; image++)
             {
                 var x = a.Images[image]; var y = b.Images[image];

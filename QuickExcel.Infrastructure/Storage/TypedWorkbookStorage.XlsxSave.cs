@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using QuickExcel.Core;
 using QuickExcel.Domain;
@@ -9,6 +10,10 @@ public sealed record WorkbookSavePart(string Part, string Action, string Reason)
 
 public sealed partial class TypedWorkbookStorage
 {
+    // Only the reader and successful XLSX verifier may certify a byte/model pair.
+    // WorkbookFileState is publicly constructible. Its fields alone are not proof.
+    private static readonly ConditionalWeakTable<WorkbookFileState, string> VerifiedXlsxHashes = new();
+
     private static bool HasWorkbookViews(WorkbookSnapshot snapshot) => snapshot.ActiveSheetId != snapshot.Sheets[0].Id || snapshot.Window != new WorkbookWindow() ||
         snapshot.Sheets.Any(s => s.Visibility != SheetVisibility.Visible || s.View != new WorksheetView());
 
@@ -46,13 +51,23 @@ public sealed partial class TypedWorkbookStorage
         CancellationToken cancellationToken, FileVersion? expected)
     {
         var bytes = BuildXlsx(snapshot, discardUnsupported, cancellationToken, out var preserve, out var projected);
+        var hash = Convert.ToHexString(SHA256.HashData(bytes));
         WorkbookFileState? state = null;
         PackageIO.AtomicWrite(path, bytes, temp =>
         {
             var saved = PackageIO.ReadFile(temp, new(cancellationToken));
-            state = SavedFileState(snapshot, VerifyXlsx(path, projected, saved, preserve, cancellationToken));
+            if (!saved.AsSpan().SequenceEqual(bytes))
+                throw new InvalidDataException(MessageText.Get("XLSX 临时文件与待保存内容不一致。"));
+            // BuildXlsx has compared the model and run any required ChartEx repairs.
+            // Projections, repaired bytes and untrusted sources still need a full reopen.
+            var verified = preserve && ReferenceEquals(projected, snapshot) &&
+                snapshot.FileState is { } source && VerifiedXlsxHashes.TryGetValue(source, out var originalHash) &&
+                hash == originalHash && saved.AsSpan().SequenceEqual(source.OriginalWorkbook.AsSpan())
+                ? source : VerifyXlsx(path, projected, saved, preserve, cancellationToken);
+            state = SavedFileState(snapshot, verified, path);
+            if (ReferenceEquals(projected, snapshot)) VerifiedXlsxHashes.Add(state, hash);
         }, cancellationToken, expected);
-        return new(new(Convert.ToHexString(SHA256.HashData(bytes))), state!);
+        return new(new(hash), state!);
     }
 
     private static byte[] BuildXlsx(WorkbookSnapshot snapshot, bool discardUnsupported, CancellationToken cancellationToken,
@@ -62,9 +77,9 @@ public sealed partial class TypedWorkbookStorage
             MessageText.Get("此工作簿含 localStorage 数据，主文件必须保存为 XLSQ。导出的 XLSX 副本不包含脚本存储。"));
         if (!workbookPartOnly && RequiresScriptContainer(snapshot)) throw new InvalidOperationException(
             MessageText.Get("此工作簿含 JavaScript、模块或签名，主文件必须保存为 XLSQ。交付 Excel 请使用明确的 XLSX 导出副本；导出不会标记主文件已保存。"));
-        var issues = SaveIssues(snapshot);
-        if (!discardUnsupported && issues.Count > 0) throw new WorkbookCompatibilityException(issues);
         preserve = !discardUnsupported && snapshot.FileState is { } source && ContentEquals(snapshot, source.OriginalModel);
+        if (!discardUnsupported && !preserve && snapshot.FileState is { CompatibilityIssues.Length: > 0 } incompatible)
+            throw new WorkbookCompatibilityException(incompatible.CompatibilityIssues);
         if (RangeStylePackage.Present(snapshot) && snapshot.FileState is { SourceFormatVersion: 2 } package)
         {
             // An XLSQ workbook part alone does not contain its range styles.
