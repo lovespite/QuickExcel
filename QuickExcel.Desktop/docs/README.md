@@ -1,5 +1,7 @@
 # QuickExcel 架构与实施文档
 
+2026-12-08 的[脚本交互表单设计](94-script-interactive-forms-design.md)比较 Workbook 代理与 HTTP 处理器，推荐内部 Action 和 CLI 共用非模态 HTML 窗口、异步 Workbook 代理和支持一次撤销的可选事务。
+
 2026-12-04 的 [XLSX 打开与重算内存优化](90-xlsx-memory-optimization-plan.md) 记录 13.10.0 去掉工作表深复制、压缩公式依赖图后的分阶段实测、验收结果和后续决策。
 
 2026-12-03 更新的[命令行脚本与 Windows MSI](89-headless-xlsx-automation-plan.md) 介绍 12.1.0 的 JavaScript 和 TypeScript 脚本、可选输入与输出、多工作簿保存、目录和网络授权、退出码以及旧版命令迁移。
