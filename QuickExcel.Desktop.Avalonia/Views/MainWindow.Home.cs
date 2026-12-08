@@ -55,7 +55,7 @@ public sealed partial class MainWindow
 
     private async Task OpenRecentFileAsync(string path)
     {
-        if (await HandleMissingRecentFileAsync(path) || !await ConfirmDiscardAsync()) return;
+        if (await HandleMissingRecentFileAsync(path) || !await ConfirmDiscardAsync(openingFile: true)) return;
         var previous = Document;
         try { await OpenPathAsync(path); }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException && ReferenceEquals(Document, previous))

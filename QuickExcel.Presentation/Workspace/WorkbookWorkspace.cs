@@ -4,11 +4,12 @@ using QuickExcel.Domain;
 namespace QuickExcel.Presentation;
 
 public sealed record OpenedWorkbook(WorkbookSnapshot Snapshot, FileVersion Version);
+public enum WorkbookOpenMode { Cancel, ReadOnly, Edit }
 public interface IWorkbookFileAccess
 {
     IDisposable? AcquireExclusive(string path, bool allowMissing = false) => null;
     IDisposable? AcquireReadOnly(string path) => null;
-    OpenedWorkbook Open(string path);
+    OpenedWorkbook Open(string path, string? password = null);
     FileVersion ReadVersion(string path);
 }
 
@@ -19,6 +20,7 @@ public sealed class WorkbookWorkspace : IDisposable
     private readonly IWorkbookFileAccess _files;
     private bool _disposed;
     private IDisposable? _fileLease;
+    private string? _readOnlyOpenPassword;
     private static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
     private bool IsCurrentFile(string path) => FilePath is not null &&
         string.Equals(Path.GetFullPath(FilePath), Path.GetFullPath(path), PathComparison);
@@ -64,21 +66,24 @@ public sealed class WorkbookWorkspace : IDisposable
         RequireIdle(); var document = new WorkbookDocument(snapshot, _services);
         document.Session.MarkRecoveredUnsaved(); Replace(document, null, null);
     }
-    private void Replace(WorkbookDocument document, string? path, FileVersion? version, IDisposable? lease = null)
+    private void Replace(WorkbookDocument document, string? path, FileVersion? version, IDisposable? lease = null, string? readOnlyOpenPassword = null)
     {
         var previous = Document; var previousLease = _fileLease;
         Document = document; Editor = new(document); FilePath = path; Version = version;
         _fileLease = lease;
+        _readOnlyOpenPassword = readOnlyOpenPassword;
         try { previous.NotifyClosed(); previous.Dispose(); }
         finally { if (!ReferenceEquals(previousLease, lease)) previousLease?.Dispose(); }
         Changed?.Invoke();
     }
-    public async Task OpenAsync(LocalFileSelection selected, bool readOnly = false)
+    public async Task<bool> OpenAsync(LocalFileSelection selected, bool readOnly = false, string? password = null,
+        Func<WorkbookFileState?, bool, Task<WorkbookOpenMode>>? chooseMode = null)
     {
         RequireIdle(); IsBusy = true; Changed?.Invoke();
         IDisposable? acquired = null;
         try
         {
+            var requestedReadOnly = readOnly;
             var reuse = IsCurrentFile(selected.Path) && _fileLease is not null;
             if (reuse) readOnly |= IsReadOnly;
             else
@@ -89,11 +94,25 @@ public sealed class WorkbookWorkspace : IDisposable
                     readOnly = true;
                     acquired = await Task.Run(() => _files.AcquireReadOnly(selected.Path));
                 }
+                catch (IOException ex) when (!readOnly && (ex.HResult & 0xffff) is 32 or 33 &&
+                    Path.GetExtension(selected.Path).Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
+                {
+                    readOnly = true;
+                    acquired = await Task.Run(() => _files.AcquireReadOnly(selected.Path));
+                }
             }
-            var opened = await Task.Run(() => _files.Open(selected.Path));
+            var opened = await Task.Run(() => _files.Open(selected.Path, password));
+            var state = opened.Snapshot.FileState;
+            if (!requestedReadOnly && (readOnly || state?.FileSharing is { ReadOnlyRecommended: true } or { HasWritePassword: true }))
+            {
+                var mode = chooseMode is null ? WorkbookOpenMode.ReadOnly : await chooseMode(state, readOnly);
+                if (mode == WorkbookOpenMode.Cancel) return false;
+                readOnly |= mode == WorkbookOpenMode.ReadOnly;
+            }
             var document = new WorkbookDocument(opened.Snapshot, _services, readOnly: readOnly);
             var lease = reuse ? _fileLease : acquired; acquired = null;
-            Replace(document, selected.Path, opened.Version, lease);
+            Replace(document, selected.Path, opened.Version, lease, readOnly && state?.IsPasswordEncrypted == true ? password : null);
+            return true;
         }
         finally { acquired?.Dispose(); IsBusy = false; Changed?.Invoke(); }
     }
@@ -116,13 +135,14 @@ public sealed class WorkbookWorkspace : IDisposable
             {
                 // Bind the saved package's compatibility/source metadata, rather than
                 // carrying the read-only original's migration or loss report forward.
-                var reopened = await Task.Run(() => _files.Open(selected.Path));
+                var reopened = await Task.Run(() => _files.Open(selected.Path, _readOnlyOpenPassword));
                 if (reopened.Version != saved) throw new WorkbookFileConflictException();
                 editableCopy.Dispose();
-                editableCopy = new(reopened.Snapshot, _services);
+                var reserved = reopened.Snapshot.FileState?.FileSharing?.HasWritePassword == true;
+                editableCopy = new(reopened.Snapshot, _services, readOnly: reserved);
                 var copy = editableCopy; editableCopy = null;
                 var lease = acquired; acquired = null;
-                Replace(copy, selected.Path, saved, lease);
+                Replace(copy, selected.Path, saved, lease, reserved ? _readOnlyOpenPassword : null);
                 return;
             }
             FilePath = selected.Path; Version = saved;
@@ -176,7 +196,7 @@ public sealed class WorkbookWorkspace : IDisposable
     public void Dispose()
     {
         if (_disposed) return;
-        RequireIdle(); _disposed = true;
+        RequireIdle(); _disposed = true; _readOnlyOpenPassword = null;
         try { Document.NotifyClosed(); Document.Dispose(); }
         finally { _fileLease?.Dispose(); _fileLease = null; }
     }

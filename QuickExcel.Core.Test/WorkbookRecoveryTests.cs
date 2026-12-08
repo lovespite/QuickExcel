@@ -113,7 +113,7 @@ public sealed class WorkbookRecoveryTests
     }
     private sealed class Files : IWorkbookFileAccess
     {
-        public OpenedWorkbook Open(string path) => new(new TypedWorkbookStorage().Open(path), FileVersions.Read(path));
+        public OpenedWorkbook Open(string path, string? password = null) => new(new TypedWorkbookStorage().Open(path, default, password), FileVersions.Read(path));
         public FileVersion ReadVersion(string path) => FileVersions.Read(path);
     }
 }

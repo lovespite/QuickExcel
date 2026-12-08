@@ -92,6 +92,13 @@ public sealed class ScriptModuleSet
 public sealed record WorkbookPartBinding(string WorkbookSheetId, string Part);
 public sealed record PreservedCellAttachment(string Feature, string SheetName, CellPosition Position);
 
+public sealed record WorkbookFileSharing(bool ReadOnlyRecommended, string? UserName, string? ReservationPassword,
+    string? AlgorithmName, string? HashValue, string? SaltValue, uint? SpinCount)
+{
+    public bool HasWritePassword => ReservationPassword is not null || AlgorithmName is not null ||
+        HashValue is not null || SaltValue is not null || SpinCount is not null;
+}
+
 /// <summary>Immutable import provenance used to prevent silent loss of unsupported file content.</summary>
 public sealed class WorkbookFileState
 {
@@ -115,6 +122,8 @@ public sealed class WorkbookFileState
     }
     public string SourcePath { get; }
     public int SourceFormatVersion { get; }
+    public bool IsPasswordEncrypted { get; init; }
+    public WorkbookFileSharing? FileSharing { get; init; }
     public ImmutableArray<byte> OriginalWorkbook { get; }
     public WorkbookSnapshot OriginalModel { get; }
     public ImmutableArray<WorkbookPartBinding> SheetParts { get; }

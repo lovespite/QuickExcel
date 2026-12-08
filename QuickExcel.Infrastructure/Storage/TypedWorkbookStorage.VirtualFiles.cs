@@ -81,15 +81,21 @@ public sealed partial class TypedWorkbookStorage
         if (files.Count > 0) { required.Add((JsonNode?)JsonValue.Create("virtual-files")); manifest["files"] = files; } else manifest.Remove("files");
         parts["manifest.json"] = JsonSerializer.SerializeToUtf8Bytes(manifest, InfrastructureJsonContext.Default.JsonObject);
         var imported = OpenBytes(Zip(parts), snapshot.FileState?.SourcePath ?? "virtual.xlsq", true, new(CancellationToken.None));
-        if (snapshot.FileState?.RequiresMigration == true)
+        var sourceState = snapshot.FileState;
+        if (sourceState?.FileSharing is not null && sourceState.FileSharing != imported.FileState!.FileSharing)
+            throw new InvalidDataException(MessageText.Get("虚拟文件不能移除或更改工作簿的只读设置。"));
+        if (sourceState is { RequiresMigration: true } or { IsPasswordEncrypted: true })
         {
             var stateInfo = imported.FileState!;
-            var migrated = new WorkbookFileState(snapshot.FileState.SourcePath, 1, stateInfo.OriginalWorkbook, stateInfo.OriginalModel,
+            var rebound = new WorkbookFileState(sourceState.SourcePath, sourceState.RequiresMigration ? 1 : stateInfo.SourceFormatVersion, stateInfo.OriginalWorkbook, stateInfo.OriginalModel,
                 stateInfo.SheetParts, stateInfo.CompatibilityIssues, stateInfo.ManifestJson, stateInfo.StateJson,
-                stateInfo.CompatibilityDiagnostics, stateInfo.PreservedFormulas, stateInfo.PreservedAttachments);
-            XlsxOfficeMetadata.Rebind(migrated, stateInfo);
-            imported = imported.WithFileState(migrated);
+                stateInfo.CompatibilityDiagnostics, stateInfo.PreservedFormulas, stateInfo.PreservedAttachments)
+                { IsPasswordEncrypted = sourceState.IsPasswordEncrypted, FileSharing = stateInfo.FileSharing };
+            if (XlsxEncryption.Envelopes.TryGetValue(sourceState, out var envelope)) XlsxEncryption.Envelopes.Add(rebound, envelope);
+            XlsxOfficeMetadata.Rebind(rebound, stateInfo);
+            imported = imported.WithFileState(rebound);
         }
+        CarryWriteGrant(sourceState, imported.FileState!);
         // A raw replacement must not silently flatten rich text or discard preserved attachments/content.
         if (!original.Entries["//xlsq/workbook.xlsx"].Data.SequenceEqual(parts["workbook.xlsx"]))
         {

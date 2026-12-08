@@ -29,7 +29,7 @@ public sealed class ReadOnlyWorkbookTests : IDisposable
         }
         public IDisposable? AcquireReadOnly(string path) => storage.AcquireReadOnlyFile(path);
         public FileVersion ReadVersion(string path) => storage.ReadVersion(path);
-        public OpenedWorkbook Open(string path) => new(storage.Open(path), storage.ReadVersion(path));
+        public OpenedWorkbook Open(string path, string? password = null) => new(storage.Open(path, default, password), storage.ReadVersion(path));
     }
     private string Seed(string name = "source.xlsq")
     {
@@ -37,6 +37,149 @@ public sealed class ReadOnlyWorkbookTests : IDisposable
         if (name.EndsWith(".csv")) File.WriteAllText(path, "42,hello\r\n");
         else _storage.Save(path, Book(Sheet("First", (0, 0, N(42))), Sheet("Second")));
         return path;
+    }
+
+    // Excel created the Agile fixture. The Standard fixture uses NPOI's AES-128
+    // password verifier and key. Both open in desktop Excel with A2 evaluating to 42.
+    [Theory]
+    [InlineData("password-agile.xlsx")]
+    [InlineData("password-standard.xlsx")]
+    public async Task OpeningPasswordAllowsEditsAndProtectsEverySave(string name)
+    {
+        var source = PathFor(name);
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", name), source);
+        using var workspace = Create();
+        var previous = workspace.Document;
+        Assert.False((await Assert.ThrowsAsync<WorkbookPasswordException>(() => workspace.OpenAsync(new(source)))).Incorrect);
+        Assert.True((await Assert.ThrowsAsync<WorkbookPasswordException>(() => workspace.OpenAsync(new(source), password: "wrong"))).Incorrect);
+        Assert.Same(previous, workspace.Document);
+        Assert.False(workspace.IsBusy);
+        await workspace.OpenAsync(new(source), password: "口令42!");
+        Assert.False(workspace.IsReadOnly);
+        var snapshot = workspace.Document.Snapshot;
+        Assert.True(snapshot.FileState!.IsPasswordEncrypted);
+        Assert.Equal("Budget", snapshot.Sheets[0].Name);
+        Assert.Equal("Password fixture", snapshot.Sheets[0].GetCell(0, 0)!.Value.TextValue);
+        Assert.Equal(42, snapshot.Sheets[0].GetCell(1, 0)!.Value.NumberValue);
+        Assert.Equal(FileVersions.Read(source), workspace.Version);
+        workspace.Editor.SetCell(0, 2, 0, "first edit");
+        // These Excel-authored fixtures also contain unrelated unmodeled Excel metadata.
+        await workspace.SaveAsync(new(source), discardUnsupported: true, overwriteOriginal: true);
+        Assert.Throws<WorkbookPasswordException>(() => _storage.Open(source));
+        Assert.Throws<WorkbookPasswordException>(() => _storage.Open(source, default, "wrong"));
+        Assert.Equal("first edit", _storage.Open(source, default, "口令42!").Sheets[0].GetCell(2, 0)!.Value.TextValue);
+        workspace.Editor.SetCell(0, 2, 0, "second edit");
+        await workspace.SaveAsync(new(source));
+        Assert.Equal("second edit", _storage.Open(source, default, "口令42!").Sheets[0].GetCell(2, 0)!.Value.TextValue);
+        var original = File.ReadAllBytes(source);
+        var copy = PathFor("copy.xlsx");
+        await workspace.OpenAsync(new(source), readOnly: true, password: "口令42!");
+        Assert.True(workspace.IsReadOnly);
+        await workspace.SaveAsync(new(copy));
+        Assert.False(workspace.IsReadOnly);
+        Assert.Throws<WorkbookPasswordException>(() => _storage.Open(copy));
+        Assert.True(_storage.Open(copy, default, "口令42!").FileState!.IsPasswordEncrypted);
+        Assert.Equal(original, File.ReadAllBytes(source));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => workspace.SaveAsync(new(PathFor("plain.xlsq"))));
+    }
+
+    [Fact]
+    public async Task CombinedProtectionRequiresBothPasswordsForInPlaceEditing()
+    {
+        var source = PathFor("combined.xlsx");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "password-combined.xlsx"), source);
+        using var workspace = Create();
+        await Assert.ThrowsAsync<WorkbookPasswordException>(() => workspace.OpenAsync(new(source), readOnly: true));
+        await workspace.OpenAsync(new(source), password: "Open42!");
+        Assert.True(workspace.IsReadOnly);
+        var state = workspace.Document.Snapshot.FileState!;
+        Assert.True(state.FileSharing!.ReadOnlyRecommended);
+        Assert.True(state.FileSharing.HasWritePassword);
+        Assert.False(TypedWorkbookStorage.AuthorizeWriteReservation(state, "Open42!"));
+        Assert.Throws<InvalidOperationException>(() => _storage.Save(source, workspace.Document.Snapshot));
+        await workspace.OpenAsync(new(source), password: "Open42!", chooseMode: (current, locked) =>
+        {
+            Assert.False(locked);
+            Assert.True(TypedWorkbookStorage.AuthorizeWriteReservation(current!, "Edit42!"));
+            return Task.FromResult(WorkbookOpenMode.Edit);
+        });
+        workspace.Editor.SetCell(0, 1, 1, "authorized");
+        await workspace.SaveAsync(new(source), discardUnsupported: true, overwriteOriginal: true);
+        workspace.Editor.SetCell(0, 2, 1, "again");
+        await workspace.SaveAsync(new(source));
+        var reopened = _storage.Open(source, default, "Open42!");
+        Assert.Equal("again", reopened.Sheets[0].GetCell(2, 1)!.Value.TextValue);
+        Assert.Equal(state.FileSharing, reopened.FileState!.FileSharing);
+        Assert.Throws<InvalidOperationException>(() => _storage.Save(source, reopened));
+        Assert.True(TypedWorkbookStorage.AuthorizeWriteReservation(reopened.FileState, "Edit42!"));
+    }
+
+    [Fact]
+    public async Task LegacyWriteReservationOffersReadOnlyWithoutAnOpeningPassword()
+    {
+        var source = PathFor("write-reserved.xlsx");
+        File.WriteAllBytes(source, Fixtures.WorkbookPackageFixture.Xlsx("", new Dictionary<string, string>
+        {
+            ["xl/workbook.xml"] = """
+                <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <fileSharing userName="QuickExcel" reservationPassword="83AF"/>
+                  <sheets><sheet name="Budget" sheetId="1" r:id="rId1"/></sheets>
+                </workbook>
+                """
+        }));
+        using var workspace = Create();
+        var previous = workspace.Document;
+        Assert.False(await workspace.OpenAsync(new(source), chooseMode: (_, _) => Task.FromResult(WorkbookOpenMode.Cancel)));
+        Assert.Same(previous, workspace.Document);
+        await workspace.OpenAsync(new(source));
+        Assert.True(workspace.IsReadOnly);
+        await workspace.OpenAsync(new(source), chooseMode: (state, locked) =>
+        {
+            Assert.False(locked);
+            Assert.False(state!.FileSharing!.ReadOnlyRecommended);
+            Assert.False(TypedWorkbookStorage.AuthorizeWriteReservation(state, "wrong"));
+            Assert.True(TypedWorkbookStorage.AuthorizeWriteReservation(state, "password"));
+            return Task.FromResult(WorkbookOpenMode.Edit);
+        });
+        workspace.Editor.SetCell(0, 0, 0, "verified");
+        await workspace.SaveAsync(new(source));
+        Assert.Equal("83AF", _storage.Open(source).FileState!.FileSharing!.ReservationPassword);
+    }
+
+    [Fact]
+    public async Task EncryptedEditsNeverEnterPlaintextRecoveryOrReplaceAConflictingFile()
+    {
+        var source = PathFor("encrypted.xlsx");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "password-agile.xlsx"), source);
+        using var workspace = Create();
+        await workspace.OpenAsync(new(source), password: "口令42!");
+        workspace.Editor.SetCell(0, 2, 0, "private draft");
+        var snapshot = workspace.Document.Snapshot;
+        var recovery = PathFor("recovery");
+        using var lease = new WorkbookRecoveryStore(recovery).Start(Guid.NewGuid(), snapshot.DocumentId);
+        Assert.Throws<InvalidOperationException>(() => lease.Capture(snapshot, source, workspace.Version, DateTimeOffset.UtcNow));
+        Assert.All(Directory.EnumerateFiles(recovery, "*", SearchOption.AllDirectories), path => Assert.Equal("lease.json", Path.GetFileName(path)));
+        var changed = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "password-standard.xlsx"));
+        File.WriteAllBytes(source, changed);
+        await Assert.ThrowsAsync<WorkbookFileConflictException>(() => workspace.SaveAsync(new(source), true, true));
+        Assert.True(workspace.Document.IsDirty);
+        Assert.Equal(changed, File.ReadAllBytes(source));
+    }
+
+    [Fact]
+    public void PasswordProtectedXlsxRejectsDamagedAgileCiphertextWithCorrectPassword()
+    {
+        var source = PathFor("damaged.xlsx");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "password-agile.xlsx"), source);
+        using (var file = OpenMcdf.RootStorage.Open(source, FileMode.Open, FileAccess.ReadWrite))
+        using (var stream = file.OpenStream("EncryptedPackage"))
+        {
+            stream.Position = 4096;
+            var value = stream.ReadByte();
+            stream.Position--;
+            stream.WriteByte((byte)(value ^ 1));
+        }
+        Assert.Throws<InvalidDataException>(() => _storage.Open(source, default, "口令42!"));
     }
 
     [Theory]

@@ -350,6 +350,8 @@ public sealed partial class MainWindow : Window
             _sheets.SelectedItem = items.FirstOrDefault(s => s.Id == Document.Snapshot.ActiveSheetId);
             _addSheetButton.IsEnabled = !Document.IsReadOnly && Document.Snapshot.FileState?.FormulaReadOnly != true && Document.Snapshot.Sheets.Length < WorkbookLimits.MaxSheets;
             _readOnlyNotice.IsVisible = Document.IsReadOnly;
+            _readOnlyNotice.Text = UiText.Get(Document.Snapshot.FileState?.FileSharing?.HasWritePassword == true
+                ? "当前为只读模式。要编辑原工作簿，请重新打开并输入修改密码。" : DocumentSession.ReadOnlyMessage);
         }
         finally { _synchronizing = false; }
         UpdateFormula(); UpdateTitle(); UpdateRibbon(); UpdateValidation(); QueueStatistics(); RefreshPrintStatus(); RefreshScriptConsole(); UpdatePivotStatus();
@@ -457,7 +459,7 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { Error(ex); }
         finally { _working = false; }
     }
-    private async Task<bool> ConfirmDiscardAsync()
+    private async Task<bool> ConfirmDiscardAsync(bool openingFile = false)
     {
         if (!await CommitEditorsAsync()) return false;
         Document.Session.RaiseScriptEvent("workbook.beforeClose");
@@ -472,7 +474,7 @@ public sealed partial class MainWindow : Window
 #endif
             accepted = choice == SaveDecision.Discard || choice == SaveDecision.Save && await SaveAsync(false);
         }
-        if (accepted) { await CloseScriptWindowAsync(); await ClearRecoveryAsync(); }
+        if (accepted && !openingFile) { await CloseScriptWindowAsync(); await ClearRecoveryAsync(); }
         return accepted;
     }
     private Task OpenAsync() => OpenAsync(readOnly: false);
@@ -480,12 +482,17 @@ public sealed partial class MainWindow : Window
     {
         if (!await CommitEditorsAsync()) return;
         var selected = await _files.OpenAsync(new(UiText.Get("打开工作簿"), [new(UiText.Get("所有支持的文件"), ["*.xlsq", "*.xlsx", "*.csv"]), new(UiText.Get("CSV（UTF-8 文本）"), ["*.csv"])]));
-        if (selected is not null && await ConfirmDiscardAsync()) await OpenPathAsync(selected.Path, readOnly);
+        if (selected is not null && await ConfirmDiscardAsync(openingFile: true)) await OpenPathAsync(selected.Path, readOnly);
     }
     private async Task OpenPathAsync(string path, bool readOnly = false)
     {
-        await LoadWorkbookAsync(new(path), readOnly); ShowBook(); _recentFiles.Remember(path);
+        if (!await LoadWorkbookAsync(new(path), readOnly)) return;
+        // A cancelled password prompt or a failed open keeps the previous drafts.
+        await CloseScriptWindowAsync(); await ClearRecoveryAsync();
+        ShowBook(); _recentFiles.Remember(path);
         _status.Text = UiText.Get(Document.IsReadOnly ? "已以只读方式打开 " : "已打开 ") + Path.GetFileName(path);
+        if (!Document.IsReadOnly && Document.Snapshot.FileState?.IsPasswordEncrypted == true)
+            _status.Text += " · " + UiText.Get("加密工作簿不写入未加密的自动恢复草稿。");
         if (Path.GetExtension(path).Equals(".csv", StringComparison.OrdinalIgnoreCase))
             _status.Text = UiText.Get("已按文本导入 CSV。保存时将写入新的工作簿。");
         if (!Document.IsReadOnly && DesktopServices.SupportsScripts && !QuickExcel.Runtime.ScriptExecutionPolicy.Current.IsDisabled && Document.Snapshot.ScriptModules.Signature is not null)
@@ -540,10 +547,13 @@ public sealed partial class MainWindow : Window
         LocalFileSelection? selected = !saveAs && current is not null ? new(current) : null;
         if (selected is null)
         {
-            var preferXlsx = !needsScripts && !migration && string.Equals(Path.GetExtension(current), ".xlsx", StringComparison.OrdinalIgnoreCase);
+            var encrypted = snapshot.FileState?.IsPasswordEncrypted == true;
+            var preferXlsx = encrypted || !needsScripts && !migration && string.Equals(Path.GetExtension(current), ".xlsx", StringComparison.OrdinalIgnoreCase);
             var extension = preferXlsx ? ".xlsx" : ".xlsq";
             FileDialogType[] types = needsScripts ? [new(UiText.Get("QuickExcel 工作簿（含脚本）"), ["*.xlsq"])] : [new(UiText.Get("QuickExcel 工作簿"), ["*.xlsq"]), new(UiText.Get("Excel 工作簿"), ["*.xlsx"])];
-            selected = await _files.SaveAsync(new(UiText.Get("保存工作簿"), types, Path.GetFileNameWithoutExtension(current ?? UiText.Get("未命名")) + (migration ? "-v2" : discard ? UiText.Get("-受支持副本") : Document.IsReadOnly ? UiText.Get("-副本") : "") + extension, extension, preferXlsx ? 1 : 0));
+            if (encrypted) types = [new(UiText.Get("Excel 工作簿"), ["*.xlsx"])];
+            var title = encrypted ? UiText.Get("保存密码保护的工作簿") : UiText.Get("保存工作簿");
+            selected = await _files.SaveAsync(new(title, types, Path.GetFileNameWithoutExtension(current ?? UiText.Get("未命名")) + (migration ? "-v2" : discard ? UiText.Get("-受支持副本") : Document.IsReadOnly ? UiText.Get("-副本") : "") + extension, extension, preferXlsx && !encrypted ? 1 : 0));
         }
         if (selected is null) return false;
         try

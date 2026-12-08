@@ -34,12 +34,14 @@ internal sealed class WorkbookFileAccess(IWorkbookStorage storage) : IWorkbookFi
         return (storage as TypedWorkbookStorage)?.AcquireExclusiveFile(path, allowMissing);
     }
     public IDisposable? AcquireReadOnly(string path) => (storage as TypedWorkbookStorage)?.AcquireReadOnlyFile(path);
-    public OpenedWorkbook Open(string path)
+    public OpenedWorkbook Open(string path, string? password = null)
     {
         if (Path.GetExtension(path).Equals(".xlsq", StringComparison.OrdinalIgnoreCase))
             return new(storage.Open(path), ReadVersion(path));
         using var lease = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        return new(storage.Open(path), FileVersions.Read(lease));
+        var snapshot = password is not null && storage is TypedWorkbookStorage typed
+            ? typed.Open(path, CancellationToken.None, password) : storage.Open(path);
+        return new(snapshot, FileVersions.Read(lease));
     }
     public FileVersion ReadVersion(string path) => storage is TypedWorkbookStorage typed ? typed.ReadVersion(path) : FileVersions.Read(path);
 }

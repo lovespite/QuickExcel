@@ -1,5 +1,9 @@
 # M2 文件与类型保真：0.3 预览交付
 
+14.7.0 起，输入打开密码后即可编辑 XLSX。保存和另存 XLSX 均沿用原密码和加密格式（Standard AES 或 Agile AES-CBC）。每次 Agile 保存都会更新数据盐和完整性校验，工作簿明文仅在内存中处理。加密工作簿不生成自动恢复草稿，请及时保存。保存继续执行 XLSX 兼容性和外部修改检查。[Microsoft Office 加密格式规范](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-offcrypto/87020a34-e73f-4139-99bc-bbdf6cf6fa55)
+
+设有修改密码的工作簿可选择“只读打开”，输入修改密码后可选择“编辑打开”。建议只读的工作簿允许直接选择任一模式。两类密码同时存在时先验证打开密码，再选择访问方式。保存 XLSX 保留其只读建议与修改密码。[Excel 文件共享属性](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/2faf54e7-9805-4ca5-a4e7-e74f85d96201)
+
 1.0.0 的打开对话框和 Windows 文件关联也支持 UTF-8 CSV（含可选 BOM）。逗号、成对双引号和引号内换行按字段解析，值全部作为文本导入，保留前导零和以等号开头的内容。保存时另选 XLSQ 或 XLSX 路径，原 CSV 保留。
 
 2026-11-04 文件扩展：E5 已接入原生动态数组及溢出元数据、基本透视定义/缓存、Strict OOXML 源变体保持和线程评论原位保留。XLSQ v2 分别声明 `dynamic-arrays`、`worksheet-pivots`、`strict-ooxml`、`preserved-threaded-comments` 必需特征。动态数组改写保存要求本轮有效结果；透视旧缓存显式标记过期；线程评论不能移动或编辑讨论。实际支持范围、预算、独立 XML 与 Excel 双向证据见 [74](74-e5-implementation-log.md)，不承诺任意 Strict 对象或外部链接刷新。下文是 M2 历史记录。

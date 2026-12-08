@@ -30,7 +30,7 @@ public sealed partial class MainWindow
     private void StartRecovery() { _recoveryEnabled = true; _recoveryTimer.Start(); }
     private Task CaptureRecoveryAsync()
     {
-        if (_recoveryStopping || !_book.IsVisible || Document.IsReadOnly || !Document.IsDirty) return Task.CompletedTask;
+        if (_recoveryStopping || !_book.IsVisible || Document.IsReadOnly || Document.Snapshot.FileState?.IsPasswordEncrypted == true || !Document.IsDirty) return Task.CompletedTask;
         if (!_recoveryWrite.IsCompleted) { _recoveryAgain = true; return _recoveryWrite; }
         _recoveryWrite = WriteRecoveryAsync(); return _recoveryWrite;
     }
@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         do
         {
             _recoveryAgain = false;
-            if (_recoveryStopping || !Document.IsDirty) break;
+            if (_recoveryStopping || Document.Snapshot.FileState?.IsPasswordEncrypted == true || !Document.IsDirty) break;
             var snapshot = Document.Snapshot; var session = Document.Session.SessionId;
             var source = _workspace.FilePath; var version = _workspace.Version; var captured = DateTimeOffset.UtcNow;
             if (_recoverySession == session && _recoveryRevision == snapshot.Revision) break;

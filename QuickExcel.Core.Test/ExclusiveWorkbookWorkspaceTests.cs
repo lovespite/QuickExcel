@@ -24,7 +24,7 @@ public sealed class ExclusiveWorkbookWorkspaceTests : IDisposable
         public IDisposable? AcquireExclusive(string path, bool allowMissing = false) => storage.AcquireExclusiveFile(path, allowMissing);
         public IDisposable? AcquireReadOnly(string path) => storage.AcquireReadOnlyFile(path);
         public FileVersion ReadVersion(string path) => storage.ReadVersion(path);
-        public OpenedWorkbook Open(string path) => new(storage.Open(path), storage.ReadVersion(path));
+        public OpenedWorkbook Open(string path, string? password = null) => new(storage.Open(path, default, password), storage.ReadVersion(path));
     }
     private string Seed(string name = "book.xlsq")
     {

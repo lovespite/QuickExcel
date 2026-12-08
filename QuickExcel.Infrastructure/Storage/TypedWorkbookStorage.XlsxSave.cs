@@ -45,8 +45,17 @@ public sealed partial class TypedWorkbookStorage
         CancellationToken cancellationToken, FileVersion? expected)
     {
         var bytes = BuildXlsx(path, snapshot, discardUnsupported, cancellationToken, out var state);
+        Action<string>? verify = null;
+        if (snapshot.FileState is { IsPasswordEncrypted: true } source)
+        {
+            var envelope = XlsxEncryption.For(source);
+            bytes = envelope.Encrypt(bytes, cancellationToken);
+            verify = temp => envelope.Verify(temp, state, cancellationToken);
+            XlsxEncryption.Envelopes.Add(state, envelope);
+        }
+        CarryWriteGrant(snapshot.FileState, state);
         var result = new WorkbookSaveResult(new(Convert.ToHexString(SHA256.HashData(bytes))), state);
-        PackageIO.AtomicWrite(path, bytes, null, cancellationToken, expected);
+        PackageIO.AtomicWrite(path, bytes, verify, cancellationToken, expected);
         return result;
     }
 
@@ -80,7 +89,7 @@ public sealed partial class TypedWorkbookStorage
             var bytes = XlsxCharts.RepairPreservedExtendedCharts(original, snapshot, cancellationToken);
             saved = new(path, 0, bytes, baseline, source.SheetParts, source.CompatibilityIssues,
                 compatibilityDiagnostics: source.CompatibilityDiagnostics, preservedFormulas: source.PreservedFormulas,
-                preservedAttachments: source.PreservedAttachments);
+                preservedAttachments: source.PreservedAttachments) { IsPasswordEncrypted = source.IsPasswordEncrypted, FileSharing = source.FileSharing };
             XlsxOfficeMetadata.RememberRewritten(saved, source);
             return bytes;
         }
@@ -88,7 +97,8 @@ public sealed partial class TypedWorkbookStorage
         var written = TypedWorkbookXml.WriteWithMetadata(projected, cancellationToken);
         var formulas = XlsxFormulaSaveState.ForWrite(projected, written.Bindings, cancellationToken);
         saved = new(path, 0, written.Bytes, baseline, written.Bindings, [], compatibilityDiagnostics: written.Diagnostics,
-            preservedFormulas: formulas, preservedAttachments: written.PreservedAttachments);
+            preservedFormulas: formulas, preservedAttachments: written.PreservedAttachments)
+            { IsPasswordEncrypted = source?.IsPasswordEncrypted == true, FileSharing = source?.FileSharing };
         XlsxOfficeMetadata.Remember(saved, written.OfficeMetadata);
         return written.Bytes;
     }

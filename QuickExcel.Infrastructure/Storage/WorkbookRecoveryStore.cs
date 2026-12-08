@@ -80,6 +80,8 @@ public sealed class WorkbookRecoveryStore
 
         public RecoveryMetadata Capture(WorkbookSnapshot snapshot, string? sourcePath, FileVersion? version, DateTimeOffset capturedUtc)
         {
+            if (snapshot.FileState?.IsPasswordEncrypted == true)
+                throw new InvalidOperationException(MessageText.Get("加密工作簿不写入未加密的自动恢复草稿。"));
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);

@@ -21,7 +21,7 @@ public sealed class SupportedCopySaveTests : IDisposable
     private sealed class Files(TypedWorkbookStorage storage) : IWorkbookFileAccess
     {
         public FileVersion ReadVersion(string path) => FileVersions.Read(path);
-        public OpenedWorkbook Open(string path) => new(storage.Open(path), FileVersions.Read(path));
+        public OpenedWorkbook Open(string path, string? password = null) => new(storage.Open(path, default, password), FileVersions.Read(path));
     }
 
     private string LossySource()

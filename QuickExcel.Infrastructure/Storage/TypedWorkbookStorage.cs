@@ -27,7 +27,8 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
         s.Data.DefaultRowDescent is not null || s.Data.PhoneticProperties is not null || !s.Data.IgnoredErrors.IsEmpty || !s.Data.ExcelColumnBands.IsEmpty ||
         s.Rows.Values.Any(r => r.Descent is not null) || s.Cells.EnumerateSpecialCells().Any(p => p.Value.Content.PhoneticProperties is not null));
     public WorkbookSnapshot Open(string path) => Open(path, CancellationToken.None);
-    public WorkbookSnapshot Open(string path, CancellationToken cancellationToken)
+    public WorkbookSnapshot Open(string path, CancellationToken cancellationToken) => Open(path, cancellationToken, null);
+    public WorkbookSnapshot Open(string path, CancellationToken cancellationToken, string? password)
     {
         try
         {
@@ -35,7 +36,7 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
                 return ImportCsv(ReadFile(path, new(cancellationToken)), cancellationToken);
             RequireExtension(path, ".xlsx", ".xlsq");
             var bytes = OwnedFile(path)?.Read(new(cancellationToken)) ?? ReadFile(path, new(cancellationToken));
-            return OpenBytes(bytes, path, Path.GetExtension(path).Equals(".xlsq", StringComparison.OrdinalIgnoreCase), new(cancellationToken));
+            return OpenBytes(bytes, path, Path.GetExtension(path).Equals(".xlsq", StringComparison.OrdinalIgnoreCase), new(cancellationToken), password);
         }
         catch (Exception exception) when (exception is InvalidDataException or IOException or ArgumentException or NotSupportedException)
         {
@@ -45,7 +46,7 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
         }
     }
 
-    private static WorkbookSnapshot OpenBytes(byte[] bytes, string sourcePath, bool isPackage, FileReadBudget budget)
+    private static WorkbookSnapshot OpenBytes(byte[] bytes, string sourcePath, bool isPackage, FileReadBudget budget, string? password = null)
     {
         byte[] workbookBytes = bytes;
         var version = 0;
@@ -63,6 +64,9 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
         JsonDocument? manifest = null, state = null;
         try
         {
+            var encrypted = !isPackage && XlsxEncryption.IsCompoundFile(bytes);
+            XlsxEncryption.Envelope? envelope = null;
+            if (encrypted) workbookBytes = XlsxEncryption.Decrypt(bytes, password, budget, out envelope);
             if (isPackage)
             {
                 var parts = Unzip(bytes, budget, VirtualFileSet.MaxEntries + 72, xlsq: true);
@@ -292,7 +296,9 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
             var issues = read.Issues.ToList();
             // An original package can be retained byte-for-byte even for unsupported workbook features.
             var fileState = new WorkbookFileState(sourcePath, version, workbookBytes, originalModel, read.Bindings, issues,
-                version == 2 ? manifest!.RootElement.GetRawText() : null, state?.RootElement.GetRawText(), read.Diagnostics, read.PreservedFormulas, read.PreservedAttachments);
+                version == 2 ? manifest!.RootElement.GetRawText() : null, state?.RootElement.GetRawText(), read.Diagnostics, read.PreservedFormulas, read.PreservedAttachments)
+                { IsPasswordEncrypted = encrypted, FileSharing = read.FileSharing };
+            if (envelope is not null) XlsxEncryption.Envelopes.Add(fileState, envelope);
             XlsxOfficeMetadata.Remember(fileState, read.OfficeMetadata);
             return new(documentId, revision, model.DateSystem, sheets, modules.PrimarySource, model.Styles, modules, fileState, names, activeSheet, model.Window, model.TextCompatibilityVersion, packageFiles, localStorage);
         }
@@ -329,9 +335,11 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
         cancellationToken.ThrowIfCancellationRequested();
         snapshot = PrepareReadOnlyFormulaSave(snapshot, discardUnsupported);
         if (expected is not null) RequireVersion(path, expected);
-        GuardOriginal(path, snapshot, discardUnsupported, overwriteOriginal);
+        GuardOriginal(path, snapshot, discardUnsupported, overwriteOriginal, savingWorkbook: true);
         if (Path.GetExtension(path).Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
             return SaveXlsx(path, snapshot, discardUnsupported, cancellationToken, expected);
+        if (snapshot.FileState?.IsPasswordEncrypted == true)
+            throw new InvalidOperationException(MessageText.Get("请保存为 XLSX 以保留打开密码。"));
         return WritePackage(path, snapshot, discardUnsupported, cancellationToken, expected);
     }
 
@@ -481,7 +489,8 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
     {
         var saved = new WorkbookFileState(verified.SourcePath, verified.SourceFormatVersion, verified.OriginalWorkbook, snapshot.WithFileState(null),
             verified.SheetParts, verified.CompatibilityIssues, verified.ManifestJson, verified.StateJson,
-            verified.CompatibilityDiagnostics, verified.PreservedFormulas, verified.PreservedAttachments);
+            verified.CompatibilityDiagnostics, verified.PreservedFormulas, verified.PreservedAttachments) { FileSharing = verified.FileSharing };
+        CarryWriteGrant(snapshot.FileState, saved);
         XlsxOfficeMetadata.Rebind(saved, verified);
         return saved;
     }
@@ -535,9 +544,16 @@ public sealed partial class TypedWorkbookStorage : IWorkbookSaveStateStorage, IW
         snapshot = PrepareReadOnlyFormulaSave(snapshot, false);
         return snapshot.FileState is { CompatibilityIssues.Length: > 0 } state && !ContentEquals(snapshot, state.OriginalModel) ? state.CompatibilityIssues : [];
     }
-    private static void GuardOriginal(string path, WorkbookSnapshot snapshot, bool discardUnsupported, bool overwriteOriginal = false)
+    private static void GuardOriginal(string path, WorkbookSnapshot snapshot, bool discardUnsupported, bool overwriteOriginal = false, bool savingWorkbook = false)
     {
         if (snapshot.FileState is not { } state) return;
+        if (string.Equals(Path.GetFullPath(path), state.SourcePath, StringComparison.OrdinalIgnoreCase))
+        {
+            if (state.IsPasswordEncrypted && !savingWorkbook)
+                throw new InvalidOperationException(MessageText.Get("请将未加密的副本保存到其他路径，以保留原工作簿的密码保护。"));
+            if (state.FileSharing?.HasWritePassword == true && (!savingWorkbook || !WriteGrants.TryGetValue(state, out _)))
+                throw new InvalidOperationException(MessageText.Get("覆盖此工作簿需要修改密码。"));
+        }
         if ((state.RequiresMigration || discardUnsupported && !overwriteOriginal) && string.Equals(Path.GetFullPath(path), state.SourcePath, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException(MessageText.Get("迁移或移除不支持内容时必须另存为新文件，原文件不会覆盖。"));
     }

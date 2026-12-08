@@ -156,6 +156,97 @@ public sealed partial class MainWindow
                 "Overwrite preserves rich text and updates the checked file fingerprint");
             _dialogDriver = async window => { await Layout(); Click(window, "取消"); };
             Check(await SaveAsync(false) && files.SaveCalls == pickerCalls, "Confirmed overwrite also saves again without repeating the loss prompt");
+
+            var encrypted = Path.Combine(directory, "password-agile.xlsx");
+            var protectedVersion = FileVersions.Read(encrypted);
+            var priorDocument = Document;
+            _dialogDriver = async window =>
+            {
+                await Layout();
+                Check(window.GetVisualDescendants().OfType<TextBox>().Single().PasswordChar != '\0', "The workbook password field is masked");
+                Click(window, "取消");
+            };
+            await OpenPathAsync(encrypted);
+            Check(Document == priorDocument && _workspace.FilePath == source, "Cancelling the password prompt keeps the current workbook");
+            _dialogDriver = async window =>
+            {
+                await Layout();
+                window.GetVisualDescendants().OfType<TextBox>().Single().Text = "wrong";
+                _dialogDriver = async retry =>
+                {
+                    await Layout();
+                    Check(retry.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains("密码不正确") == true),
+                        "A wrong opening password prompts for a retry");
+                    retry.GetVisualDescendants().OfType<TextBox>().Single().Text = "口令42!";
+                    Click(retry, "确定");
+                };
+                Click(window, "确定");
+            };
+            await OpenPathAsync(encrypted);
+            Check(!Document.IsReadOnly && Document.GetCellInput(0, 0, 0) == "Password fixture", "The opening password alone enables editing");
+            _workspace.Editor.SetCell(0, 2, 0, "encrypted edit");
+            if (TypedWorkbookStorage.SaveIssues(Document.Snapshot).Count != 0)
+                _dialogDriver = async w => { await Layout(); Click(w, "覆盖"); };
+            Check(await SaveAsync(false) && FileVersions.Read(encrypted) != protectedVersion &&
+                new TypedWorkbookStorage().Open(encrypted, default, "口令42!").Sheets[0].GetCell(2, 0)!.Value.TextValue == "encrypted edit",
+                "Save writes edits directly to the encrypted source");
+            files.NextSave = Path.Combine(directory, "encrypted-copy.xlsx");
+            Check(await SaveAsync(true) && files.LastSave!.Title == "保存密码保护的工作簿" &&
+                new TypedWorkbookStorage().Open(files.NextSave, default, "口令42!").FileState!.IsPasswordEncrypted, "Save As retains the opening password");
+
+            var recommended = Path.Combine(directory, "password-recommended.xlsx");
+            _dialogDriver = async w => { await Layout(); Click(w, "只读打开"); };
+            await OpenPathAsync(recommended);
+            Check(Document.IsReadOnly, "The recommendation offers a read-only button");
+            _dialogDriver = async w => { await Layout(); Click(w, "编辑打开"); };
+            await OpenPathAsync(recommended);
+            _workspace.Editor.SetCell(0, 2, 0, "recommended edit");
+            if (TypedWorkbookStorage.SaveIssues(Document.Snapshot).Count != 0)
+                _dialogDriver = async w => { await Layout(); Click(w, "覆盖"); };
+            Check(await SaveAsync(false) && _services.Storage.Open(recommended).FileState!.FileSharing!.ReadOnlyRecommended,
+                "Editing a read-only recommendation preserves it on save");
+
+            var combined = Path.Combine(directory, "password-combined.xlsx");
+            void OpenCombined(Func<Window, Task> access)
+            {
+                _dialogDriver = async w =>
+                {
+                    await Layout();
+                    w.GetVisualDescendants().OfType<TextBox>().Single().Text = "Open42!";
+                    _dialogDriver = access; Click(w, "确定");
+                };
+            }
+            OpenCombined(async w => { await Layout(); Click(w, "只读打开"); });
+            await OpenPathAsync(combined);
+            Check(Document.IsReadOnly, "Combined protection permits read-only access after the opening password");
+            OpenCombined(async w =>
+            {
+                await Layout();
+                var input = w.GetVisualDescendants().OfType<TextBox>().Single();
+                input.Text = "Open42!"; Click(w, "编辑打开");
+                var edit = w.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "编辑打开"));
+                for (int i = 0; !edit.IsEnabled && i < 200; i++) await Task.Delay(10);
+                Check(w.IsVisible && w.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains("修改密码不正确") == true),
+                    "An incorrect modification password stays in the mode dialog");
+                input.Text = "Edit42!"; Click(w, "编辑打开");
+            });
+            await OpenPathAsync(combined);
+            _workspace.Editor.SetCell(0, 2, 0, "combined edit");
+            if (TypedWorkbookStorage.SaveIssues(Document.Snapshot).Count != 0)
+                _dialogDriver = async w => { await Layout(); Click(w, "覆盖"); };
+            Check(!Document.IsReadOnly && await SaveAsync(false), "Both passwords allow editing and saving a combined-protection workbook");
+
+            var standard = Path.Combine(directory, "password-standard.xlsx");
+            _dialogDriver = async w =>
+            {
+                await Layout(); w.GetVisualDescendants().OfType<TextBox>().Single().Text = "口令42!"; Click(w, "确定");
+            };
+            await OpenPathAsync(standard);
+            _workspace.Editor.SetCell(0, 2, 0, "standard edit");
+            if (TypedWorkbookStorage.SaveIssues(Document.Snapshot).Count != 0)
+                _dialogDriver = async w => { await Layout(); Click(w, "覆盖"); };
+            Check(await SaveAsync(false) && new TypedWorkbookStorage().Open(standard, default, "口令42!").Sheets[0].GetCell(2, 0)!.Value.TextValue == "standard edit",
+                "Standard AES also saves the edits in place with the original password");
         }
         catch (Exception ex) { failure = ex; }
         finally { _dialogDriver = null; }

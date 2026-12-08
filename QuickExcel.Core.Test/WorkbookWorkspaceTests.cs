@@ -123,10 +123,10 @@ public sealed class WorkbookWorkspaceTests : IDisposable
     private sealed class Files(TypedWorkbookStorage storage) : IWorkbookFileAccess
     {
         public FileVersion ReadVersion(string path) => FileVersions.Read(path);
-        public OpenedWorkbook Open(string path)
+        public OpenedWorkbook Open(string path, string? password = null)
         {
             using var lease = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            return new(storage.Open(path), FileVersions.Read(lease));
+            return new(storage.Open(path, default, password), FileVersions.Read(lease));
         }
     }
     [Fact]

@@ -27,10 +27,24 @@ public sealed partial class MainWindow
         RibbonGroup(UiText.Get("数据"), UiText.Get("导入 / 导出"), RibbonButton(RibbonIcon.ExportValues, UiText.Get("数据导入 / 导出…"), DataTransferAsync, false));
         RibbonGroup(UiText.Get("审阅"), UiText.Get("文件兼容性"), RibbonButton(RibbonIcon.Compatibility, UiText.Get("兼容性报告"), CompatibilityAsync, false), RibbonButton(RibbonIcon.ExportValues, UiText.Get("导出值快照"), () => ExportAsync(false), false), RibbonButton(RibbonIcon.ExportFormulas, UiText.Get("导出可移植公式"), () => ExportAsync(true), false));
     }
-    private async Task LoadWorkbookAsync(LocalFileSelection file, bool readOnly = false)
+    private async Task<bool> LoadWorkbookAsync(LocalFileSelection file, bool readOnly = false)
     {
-        using var opening = _execution.BeginOpening(file.Path);
-        await _workspace.OpenAsync(file, readOnly);
+        string? password = null;
+        while (true)
+        {
+            try
+            {
+                using var opening = _execution.BeginOpening(file.Path);
+                return await _workspace.OpenAsync(file, readOnly, password,
+                    (state, locked) => Dialogs.OpenMode(this, Path.GetFileName(file.Path), state, locked));
+            }
+            catch (WorkbookPasswordException ex)
+            {
+                var prompt = ex.Incorrect ? ex.Message : UiText.Get("请输入工作簿的打开密码。");
+                password = await Dialogs.Text(this, UiText.Get("打开加密工作簿"), Path.GetFileName(file.Path) + "\n" + prompt, "", password: true);
+                if (password is null) return false;
+            }
+        }
     }
 
     private async Task RecoveryAsync()
@@ -38,7 +52,8 @@ public sealed partial class MainWindow
         if (!await CommitEditorsAsync()) return;
         var file = await _files.OpenAsync(new(UiText.Get("打开恢复副本"), [new(UiText.Get("QuickExcel 工作簿副本"), ["*.xlsq"])]));
         if (file is null || !await ConfirmDiscardAsync()) return;
-        await LoadWorkbookAsync(file); _workspace.DetachFile(); ShowBook(); _status.Text = UiText.Get("已打开恢复副本，请另存。脚本未授权。");
+        if (!await LoadWorkbookAsync(file)) return;
+        _workspace.DetachFile(); ShowBook(); _status.Text = UiText.Get("已打开恢复副本，请另存。脚本未授权。");
     }
     private async Task CompatibilityAsync()
     {

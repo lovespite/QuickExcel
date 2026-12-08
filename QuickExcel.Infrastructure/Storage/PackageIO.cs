@@ -286,13 +286,18 @@ internal static class PackageIO
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    private sealed class LimitedMemoryStream : MemoryStream
+    internal sealed class LimitedMemoryStream : MemoryStream
     {
         public override void Write(byte[] buffer, int offset, int count)
         { Limit(count); base.Write(buffer, offset, count); }
         public override void Write(ReadOnlySpan<byte> buffer)
         { Limit(buffer.Length); base.Write(buffer); }
         public override void WriteByte(byte value) { Limit(1); base.WriteByte(value); }
+        public override void SetLength(long value)
+        {
+            if (value > FileReadBudget.MaxFileBytes) throw new InvalidDataException("写入文件超过 64 MiB。");
+            base.SetLength(value);
+        }
         private void Limit(int count)
         {
             if (Position + count > FileReadBudget.MaxFileBytes) throw new InvalidDataException("写入文件或 XML 超过 64 MiB。");

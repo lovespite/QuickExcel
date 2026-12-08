@@ -11,7 +11,8 @@ namespace QuickExcel.Storage;
 
 internal sealed record TypedWorkbookRead(WorkbookSnapshot Snapshot, IReadOnlyList<WorkbookPartBinding> Bindings,
     IReadOnlyList<string> Issues, IReadOnlyList<CompatibilityDiagnostic> Diagnostics, bool HasWorkbookView, IReadOnlyList<PreservedFormula> PreservedFormulas,
-    IReadOnlyList<PreservedCellAttachment> PreservedAttachments, bool IsStrict, XlsxOfficeMetadata.SourceHeaders OfficeMetadata);
+    IReadOnlyList<PreservedCellAttachment> PreservedAttachments, bool IsStrict, XlsxOfficeMetadata.SourceHeaders OfficeMetadata,
+    WorkbookFileSharing? FileSharing);
 
 internal sealed record TypedWorkbookWrite(byte[] Bytes, IReadOnlyList<WorkbookPartBinding> Bindings,
     XlsxOfficeMetadata.SourceHeaders OfficeMetadata, IReadOnlyList<CompatibilityDiagnostic> Diagnostics,
@@ -39,7 +40,8 @@ internal static class TypedWorkbookXml
         if (root.Elements(Main + "workbookPr").Count() > 1) throw new InvalidDataException("工作簿属性重复。");
         var textCompatibility = XlsxTextCompatibility.Read(package, root, workbookPart);
         ReadCalculationChain(package, workbookPart);
-        package.Shape(XlsxTextCompatibility.Shape(root), "workbookPr bookViews sheets definedNames calcPr pivotCaches", "conformance", workbookPart);
+        var sharing = XlsxFileSharing.Read(root, package, workbookPart);
+        package.Shape(XlsxTextCompatibility.Shape(root), "fileSharing workbookPr bookViews sheets definedNames calcPr pivotCaches", "conformance", workbookPart);
         if ((string?)root.Attribute("conformance") is { } conformance && conformance != (package.IsStrict ? "strict" : "transitional"))
             throw new InvalidDataException("工作簿一致性类别与命名空间不一致。");
         if (root.Element(Main + "workbookPr") is { } pr) package.Shape(pr, "", "date1904", workbookPart);
@@ -425,7 +427,7 @@ internal static class TypedWorkbookXml
         snapshot = XlsxPivots.Read(package,workbookPart,root,snapshot,bindings);
         package.FinishInventory();
         return new(snapshot, bindings,
-            package.Issues.ToArray(), package.Diagnostics, root.Element(Main + "bookViews") is not null, preservedFormulas, package.PreservedAttachments, package.IsStrict, officeMetadata);
+            package.Issues.ToArray(), package.Diagnostics, root.Element(Main + "bookViews") is not null, preservedFormulas, package.PreservedAttachments, package.IsStrict, officeMetadata, sharing);
     }
 
     private static int Style(XElement element, string name, int count) => Int((string?)element.Attribute(name) ?? "0", count - 1);
@@ -548,6 +550,7 @@ internal static class TypedWorkbookXml
             : snapshot;
         var officeMetadata = new XlsxOfficeMetadata.Writer(snapshot, cancellationToken);
         var workbook = new XElement(Main + "workbook", new XAttribute(XNamespace.Xmlns + "r", Rel),
+            valuesOnly ? null : XlsxFileSharing.Write(snapshot.FileState?.FileSharing),
             new XElement(Main + "workbookPr", new XAttribute("date1904", snapshot.DateSystem == ExcelDateSystem.Mac1904 ? 1 : 0)));
         workbook.Add(XlsxViews.WriteWorkbook(snapshot));
         var sheets = new XElement(Main + "sheets");

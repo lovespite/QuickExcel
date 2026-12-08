@@ -1,4 +1,5 @@
 using QuickExcel.Domain;
+using QuickExcel.Core;
 
 namespace QuickExcel.Storage;
 
@@ -16,14 +17,17 @@ public sealed partial class TypedWorkbookStorage
             _ => throw new ArgumentException("Expected xlsx or xlsq.", nameof(copyType))
         };
         snapshot = PrepareReadOnlyFormulaSave(snapshot, false);
-        GuardOriginal(path, snapshot, false);
+        GuardOriginal(path, snapshot, false, savingWorkbook: copyType is null);
         if (packageFormat)
         {
+            if (snapshot.FileState?.IsPasswordEncrypted == true)
+                throw new InvalidOperationException(MessageText.Get("请保存为 XLSX 以保留打开密码。"));
             var package = SerializePackage(snapshot, false, cancellation);
             VerifyPackage(path, snapshot, package, cancellation);
             return package;
         }
-        return BuildXlsx(path, snapshot, false, cancellation, out _, workbookPartOnly: copyType == "xlsx");
+        var bytes = BuildXlsx(path, snapshot, false, cancellation, out _, workbookPartOnly: copyType == "xlsx");
+        return snapshot.FileState is { IsPasswordEncrypted: true } source ? XlsxEncryption.For(source).Encrypt(bytes, cancellation) : bytes;
     }
 
     internal static bool IsXlsq(string path) => Path.GetExtension(path).ToLowerInvariant() switch

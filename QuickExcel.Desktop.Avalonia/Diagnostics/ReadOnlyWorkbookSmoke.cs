@@ -26,6 +26,13 @@ public sealed partial class MainWindow
         try
         {
             var dialogs = new SmokeFiles(); _files = dialogs; _clipboard = new MemoryClipboard();
+            if (OperatingSystem.IsWindows()) _dialogDriver = async window =>
+            {
+                await Layout();
+                var actions = window.GetVisualDescendants().OfType<Button>().Where(b => b.IsVisible).ToArray();
+                check(actions.All(b => !Equals(b.Content, UiText.Get("编辑打开"))), "A read-only file does not offer an editable mode");
+                actions.Single(b => Equals(b.Content, UiText.Get("只读打开"))).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            };
             await OpenPathAsync(source, readOnly: !OperatingSystem.IsWindows()); await Layout();
             check(Document.IsReadOnly && !Document.IsDirty && _readOnlyNotice.IsVisible && Title!.Contains(UiText.Get(" [只读]")),
                 "A source without write permission opens read-only with a visible banner and title");
