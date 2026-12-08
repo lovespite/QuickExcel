@@ -1,4 +1,5 @@
 using QuickExcel.Domain;
+using QuickExcel.Formulas;
 using System.Text.Json;
 
 namespace QuickExcel.Core.Test;
@@ -87,6 +88,64 @@ public class FormulaEditingTests
     {
         var hint = FormulaEditing.Hint(text, text.Length)!; Assert.Equal(function, hint.Name); Assert.Equal(argument, hint.Argument);
     }
+
+    [Theory]
+    [InlineData("SEQUENCE", "rows, [columns], [start], [step]")]
+    [InlineData("FILTER", "array, include, [if_empty]")]
+    [InlineData("SORT", "array, [sort_index], [sort_order], [by_col]")]
+    [InlineData("UNIQUE", "array, [by_col], [exactly_once]")]
+    [InlineData("LET", "name1, value1, [name2, value2], …, calculation")]
+    [InlineData("OFFSET", "local_reference, rows, cols, [height], [width] (offsets and dimensions must be constants)")]
+    [InlineData("INDIRECT", "ref_text, [a1] (use a constant workbook address and mode)")]
+    [InlineData("VAR.S", "number1, [number2], …")]
+    [InlineData("VAR.P", "number1, [number2], …")]
+    [InlineData("STDEV.S", "number1, [number2], …")]
+    [InlineData("STDEV.P", "number1, [number2], …")]
+    [InlineData("MEDIAN", "number1, [number2], …")]
+    [InlineData("SUBTOTAL", "function_num, ref1, [ref2], …")]
+    public void LocalizedHintsIdentifyTheParametersWhileTyping(string name, string englishParameters)
+    {
+        var draft = $"={name.ToLowerInvariant()}(A1,";
+        var hint = Assert.IsType<FormulaCallHint>(FormulaEditing.Hint(draft, draft.Length));
+        Assert.Equal(name, hint.Name);
+        Assert.Equal(2, hint.Argument);
+        Assert.StartsWith(name + "(", hint.Signature);
+        Assert.EndsWith(")", hint.Signature);
+
+        var parameters = hint.Signature[(name.Length + 1)..^1];
+        if (UiText.Language == UiText.Chinese)
+        {
+            using var stream = typeof(UiText).Assembly.GetManifestResourceStream("QuickExcel.Localization.en-US.json");
+            Assert.NotNull(stream);
+            using var translations = JsonDocument.Parse(stream);
+            Assert.True(translations.RootElement.TryGetProperty(parameters, out var translation), parameters);
+            Assert.Equal(englishParameters, translation.GetString());
+        }
+        else
+        {
+            Assert.Equal(englishParameters, parameters);
+        }
+    }
+
+    [Fact]
+    public void EveryRegisteredFunctionShowsItsParametersInTheFormulaEditor()
+    {
+        foreach (var (name, bounds) in StandardFunctions.Signatures)
+        {
+            var draft = $"={name}(";
+            var hint = Assert.IsType<FormulaCallHint>(FormulaEditing.Hint(draft, draft.Length));
+            if (bounds.Max == 0)
+            {
+                Assert.Equal($"{name}()", hint.Signature);
+                continue;
+            }
+
+            Assert.NotEqual($"{name}()", hint.Signature);
+            var argumentCount = UiText.Format($"参数 {bounds.Min}–{bounds.Max}");
+            Assert.NotEqual($"{name}({argumentCount})", hint.Signature);
+        }
+    }
+
     [Theory]
     [InlineData("=SUM(", true)]
     [InlineData("=SUM(A1", true)]

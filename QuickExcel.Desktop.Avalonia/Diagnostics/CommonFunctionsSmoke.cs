@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Threading;
 using QuickExcel.Presentation;
 
 namespace QuickExcel.Desktop.Avalonia;
@@ -13,7 +14,14 @@ public sealed partial class MainWindow
         void Check(bool value, string label) { if (!value) throw new InvalidOperationException(label); checks.Add(label); }
         try
         {
-            _workspace.New(); ShowBook(); _grid.Select(new(5, 3)); _grid.BeginEdit();
+            _workspace.New(); ShowBook();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            _grid.Select(new(5, 3)); _grid.BeginEdit();
+            const string draft = "=SUM(SEQUENCE(3,";
+            _grid.CellEditor.Text = draft;
+            _grid.CellEditor.CaretIndex = draft.Length;
+            Check(_formulaHelp.IsOpen && _formulaHint.Text?.StartsWith(FormulaEditing.Signature("SEQUENCE") + "\n", StringComparison.Ordinal) == true,
+                "The in-cell formula popup shows the nested SEQUENCE signature while typing");
             _grid.CellEditor.Text = "=ROW()+COLUMN()+ROWS(A1:B3)+COLUMNS(A1:B3)";
             Check(CommitEditors(), "Native grid commits reference functions");
             await CalculateAsync(); Check(Document.GetCellValue(0, 5, 3) == "15", "Reference functions calculate through the normal desktop command");

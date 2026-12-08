@@ -82,6 +82,15 @@ public static class FormulaEditing
     {
         var parameters = name.ToUpperInvariant() switch
         {
+            "SEQUENCE" => UiText.Get("行数, [列数], [起始值], [步长]"),
+            "FILTER" => UiText.Get("数组, 筛选条件, [无结果时的值]"),
+            "SORT" => UiText.Get("数组, [排序索引], [排序方向], [按列排序]"),
+            "UNIQUE" => UiText.Get("数组, [按列比较], [仅出现一次]"),
+            "LET" => UiText.Get("名称1, 值1, [名称2, 值2], …, 计算式"),
+            "OFFSET" => UiText.Get("本簿引用, 行偏移, 列偏移, [高度], [宽度]（偏移和尺寸须为常量）"),
+            "INDIRECT" => UiText.Get("本簿地址文本, [A1 模式]（地址和模式须为常量）"),
+            "VAR.S" or "VAR.P" or "STDEV.S" or "STDEV.P" or "MEDIAN" => UiText.Get("数值1, [数值2], …"),
+            "SUBTOTAL" => UiText.Get("函数编号, 引用1, [引用2], …"),
             "TEXTBEFORE" or "TEXTAFTER" => UiText.Get("文本, 分隔符, [序号], [匹配模式], [匹配末尾], [未找到值]"),
             "TEXTSPLIT" => UiText.Get("文本, 列分隔符, [行分隔符], [忽略空白], [匹配模式], [填充值]"),
             "TAKE" or "DROP" => UiText.Get("数组, 行数, [列数]"),
