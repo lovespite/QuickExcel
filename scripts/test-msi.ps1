@@ -55,7 +55,26 @@ Assert ((Get-FileHash -LiteralPath $manifestPath).Hash -eq $metadata.manifestSha
 $release = Get-Content -Raw $manifestPath | ConvertFrom-Json
 Assert ($version -eq $release.version) 'CLI version mismatch.'
 Assert (Test-Path "$imageRoot/bin/quickexcel-scripts.vsix") 'Missing VS Code extension.'
+$sourceLink = $metadata.PSObject.Properties['jscSourceUrl']
+if ([version]$version -ge [version]'14.7.1') {
+    Assert ($null -ne $sourceLink) 'Missing JSC source address in MSI release metadata.'
+}
+if ($sourceLink) {
+    . "$PSScriptRoot/jsc-installer-notices.ps1"
+    $url = Resolve-JscSourceUrl $sourceLink.Value
+    $licenses = Join-Path $imageRoot 'JSC-Licenses'
+    $expectedNotices = Join-Path $work 'expected-jsc-notices'
+    Write-JscInstallerNotices "$($metadata.sourceDirectory)/JSC-Licenses" $expectedNotices $release.sourceHead $url
+    Assert (-not (Get-ChildItem -LiteralPath $imageRoot -File -Recurse -Filter 'JSC-CORRESPONDING-SOURCE.zip')) 'MSI contains the JSC source archive.'
+    Assert ((Get-Content -Raw -LiteralPath "$licenses/JSC-SOURCE.txt").Trim() -ceq $url) 'MSI source address mismatch.'
+    foreach ($name in @('JSC-REBUILD.txt','JSC-THIRD-PARTY-NOTICES.txt')) {
+        Assert ((Get-FileHash -LiteralPath "$licenses/$name").Hash -eq (Get-FileHash -LiteralPath "$expectedNotices/$name").Hash) "MSI notice mismatch: $name"
+        Assert ((Get-Content -Raw -LiteralPath "$licenses/$name").Contains('JSC-SOURCE.txt')) "Missing source link in $name"
+    }
+    Assert ((Get-Content -LiteralPath "$licenses/JSC-REBUILD.txt" -TotalCount 1) -ceq "QuickExcel source revision: $($release.sourceHead)") 'Missing source revision.'
+}
 foreach ($file in $release.files) {
+    if ($sourceLink -and $file.path -in @('JSC-Licenses/JSC-CORRESPONDING-SOURCE.zip','JSC-Licenses/JSC-REBUILD.txt','JSC-Licenses/JSC-THIRD-PARTY-NOTICES.txt')) { continue }
     Assert ((Get-FileHash -LiteralPath (Join-Path $imageRoot $file.path)).Hash -eq $file.sha256) "Extracted payload mismatch: $($file.path)"
 }
 Assert ((Get-FileHash -LiteralPath "$imageRoot/Licenses/WIX-SOURCE.zip").Hash -eq 'E122C95B3C7C7082855D7A77EED595550F4F8CF6BDAE294431EAE57F0F454D97') 'Missing MSI UI corresponding source.'
@@ -82,12 +101,14 @@ $cliSource = $imageCli[0].FullName
 $dummy = Join-Path $work 'desktop.txt'
 $desktopGuid = [guid]::NewGuid()
 $cliGuid = [guid]::NewGuid()
+$oldArchiveGuid = [guid]::NewGuid()
 $payload = @"
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"><Fragment>
  <DirectoryRef Id="INSTALLFOLDER"><Directory Id="Bin" Name="bin" />
  <Component Id="MainFile" Guid="$desktopGuid"><File Source="$dummy" Name="desktop.txt" KeyPath="yes" /></Component></DirectoryRef>
  <DirectoryRef Id="Bin"><Component Id="ConsoleFile" Guid="$cliGuid"><File Source="$cliSource" Name="quickxl-cli.exe" KeyPath="yes" /></Component></DirectoryRef>
- <ComponentGroup Id="DesktopFiles"><ComponentRef Id="MainFile"/></ComponentGroup>
+ <DirectoryRef Id="INSTALLFOLDER"><Directory Id="OldJscLicenses" Name="JSC-Licenses"><Component Id="OldSourceArchive" Guid="$oldArchiveGuid"><File Source="$dummy" Name="JSC-CORRESPONDING-SOURCE.zip" KeyPath="yes" /></Component></Directory></DirectoryRef>
+ <ComponentGroup Id="DesktopFiles"><ComponentRef Id="MainFile"/><ComponentRef Id="OldSourceArchive"/></ComponentGroup>
  <ComponentGroup Id="CliFiles"><ComponentRef Id="ConsoleFile"/></ComponentGroup>
 </Fragment></Wix>
 "@
@@ -129,6 +150,7 @@ try {
     Assert ($null -eq (ReadReg 'Environment' $pathVariable)) 'Fixture name collision.'
     Install 'missing-runtime' @('/i',"$work/missing-runtime.msi","INSTALLFOLDER=$folder") 1603
     Install 'defaults' @('/i',"$work/old.msi","INSTALLFOLDER=$folder")
+    Assert (Test-Path -LiteralPath "$folder/JSC-Licenses/JSC-CORRESPONDING-SOURCE.zip") 'Predecessor fixture is missing the old source archive.'
     Assert ((Test-Path "$folder/desktop.txt") -and -not (Test-Path "$bin/quickxl-cli.exe")) 'Unexpected default features.'
     Assert ((ReadReg "$state\Capabilities\FileAssociations" '.xlsq') -eq 'QuickExcel.xlsq') 'Missing default association.'
     Install 'add-cli' @('/i',"$work/old.msi",'ADDLOCAL=Cli')
@@ -149,6 +171,7 @@ try {
     Assert ((Get-Content -Raw "$work/in-use.log") -match 'QuickExcel files are in use') 'Missing diagnostic for the locked application.'
     Install 'failed-upgrade' @('/i',"$work/rollback.msi") 1603
     Assert ($installer.ProductState($productCodes.old) -eq 5) 'Rollback lost the old MSI registration.'
+    Assert (Test-Path -LiteralPath "$folder/JSC-Licenses/JSC-CORRESPONDING-SOURCE.zip") 'Rollback lost the predecessor source archive.'
     Assert ((Get-Content -Raw "$folder/desktop.txt").Trim() -eq '10.99.0' -and (Test-Path "$bin/quickxl-cli.exe")) 'Rollback lost old package.'
     $scheduledOutput = Join-Path $work 'scheduled.xlsx'
     $scheduledInput = Join-Path $work 'input.xlsx'
@@ -166,6 +189,10 @@ try {
         } catch { Write-Warning "Scheduler $logon registration: $($_.Exception.Message)" }
     }
     Install 'upgrade' @('/i',"$work/new.msi")
+    if ($sourceLink) {
+        Assert (-not (Test-Path -LiteralPath "$folder/JSC-Licenses/JSC-CORRESPONDING-SOURCE.zip")) 'Upgrade left the old JSC source archive installed.'
+        Assert ((Get-Content -Raw -LiteralPath "$folder/JSC-Licenses/JSC-SOURCE.txt").Trim() -ceq $url) 'Upgrade lost the JSC source address.'
+    }
     Assert ($installer.ProductState($productCodes.old) -eq -1) 'Old MSI registration remained after major upgrade.'
     Assert ((Get-Content -Raw "$folder/desktop.txt").Trim() -eq $version -and (Test-Path "$bin/quickxl-cli.exe")) 'Upgrade lost path or CLI choice.'
     Assert (-not (ReadReg "$state\Capabilities\FileAssociations" '.xlsq')) 'Upgrade re-enabled association.'

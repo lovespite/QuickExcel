@@ -8,6 +8,7 @@ This is the independent QuickExcel repository. Keep desktop, Core, infrastructur
 
 - Set the product version in `QuickExcel.Desktop.Avalonia/QuickExcel.Desktop.Avalonia.csproj`. Bump the patch version for bug fixes, the minor version for optimizations or small feature additions, and the major version for large changes or important new features. Reset lower version components when increasing minor or major.
 - When introducing a third-party component or open-source functionality, update the copyright and open-source information in Settings and the distributed third-party notices and licenses. Retain upstream attribution and modification notices.
+- Windows MSI and ClickOnce installers must exclude `JSC-CORRESPONDING-SOURCE.zip`. Ship the public HTTPS address for the exact corresponding source in `JSC-Licenses/JSC-SOURCE.txt`, together with the source revision, rebuild instructions and third-party notices. Verify these files and the absence of the source archive in the final installer payload.
 
 ## Build and verification
 

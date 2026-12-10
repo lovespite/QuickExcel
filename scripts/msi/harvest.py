@@ -13,13 +13,18 @@ def identity(kind, path):
     return uuid.uuid5(UPGRADE_CODE, kind + ":" + path.casefold())
 
 
-def main(source, destination, wix_source):
+def main(source, destination, wix_source, jsc_notices):
     release = json.loads((source / "release.json").read_text("utf-8-sig"))
     wix = ET.Element("Wix", xmlns="http://wixtoolset.org/schemas/v4/wxs")
     fragment = ET.SubElement(wix, "Fragment")
     directories = {"": ET.SubElement(fragment, "DirectoryRef", Id="INSTALLFOLDER")}
     groups = {name: ET.SubElement(fragment, "ComponentGroup", Id=name) for name in ["DesktopFiles", "CliFiles"]}
     cli_files = {"bin/quickxl-cli.exe", "bin/quickexcel-scripts.vsix"}
+    installer_notices = {
+        Path("JSC-Licenses/JSC-CORRESPONDING-SOURCE.zip"): jsc_notices / "JSC-SOURCE.txt",
+        Path("JSC-Licenses/JSC-REBUILD.txt"): jsc_notices / "JSC-REBUILD.txt",
+        Path("JSC-Licenses/JSC-THIRD-PARTY-NOTICES.txt"): jsc_notices / "JSC-THIRD-PARTY-NOTICES.txt",
+    }
     for item in release["files"]:
         path = Path(item["path"])
         file = (source / path).resolve()
@@ -28,6 +33,11 @@ def main(source, destination, wix_source):
         with file.open("rb") as stream:
             if file.stat().st_size != item["size"] or hashlib.file_digest(stream, "sha256").hexdigest() != item["sha256"].lower():
                 raise ValueError(f"Payload mismatch: {path}")
+        if path in installer_notices:
+            file = installer_notices.pop(path)
+            path = path.with_name(file.name)
+        elif path.name.casefold() == "jsc-corresponding-source.zip":
+            raise ValueError(f"Unexpected JSC source archive: {path}")
         parent = ""
         for directory in path.parts[:-1]:
             key = parent + "/" + directory
@@ -41,6 +51,8 @@ def main(source, destination, wix_source):
         ET.SubElement(node, "File", Id="F" + guid.hex, Name=path.name, Source=str(file), KeyPath="yes")
         group = groups["CliFiles" if rel in cli_files else "DesktopFiles"]
         ET.SubElement(group, "ComponentRef", Id=component)
+    if installer_notices:
+        raise ValueError(f"Missing JSC entries in release manifest: {list(installer_notices)}")
     if len(groups["CliFiles"]) != len(cli_files):
         raise ValueError("Verified package must include the CLI and VS Code extension")
     licenses = next(node for path, node in directories.items() if path.casefold() == "/licenses")
@@ -53,4 +65,4 @@ def main(source, destination, wix_source):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]), Path(sys.argv[3]).resolve(strict=True))
+    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]), Path(sys.argv[3]).resolve(strict=True), Path(sys.argv[4]).resolve(strict=True))

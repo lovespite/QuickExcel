@@ -48,6 +48,6 @@ Compilation uses a separate 1 GiB / 5-second native / 6-second host budget;
 execution retains 256 MiB process / 256 KiB JS stack / 1-second operation / 5-second round.
 OPEN JSC-MEM-001: the 64 MiB total engine allocation hard limit is not implemented.
 It is explicitly deferred and is not a progression gate. A process limit or GC
-threshold is not an equivalent engine limit. JSC-Licenses contains the upstream
-notices, corresponding sources and instructions for rebuilding/replacing libraries.
+threshold is not an equivalent engine limit. See JSC-Licenses for upstream notices
+and instructions for obtaining the source and rebuilding or replacing the libraries.
 Rollback replaces the whole host/worker package; never mix engine or IPC versions.

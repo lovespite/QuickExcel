@@ -1,7 +1,10 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$CertificateThumbprint, [switch]$UseActivePackage)
+param([Parameter(Mandatory)][string]$CertificateThumbprint, [switch]$UseActivePackage,
+      [string]$JscSourceUrl = 'https://github.com/lovespite/QuickExcel')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. "$PSScriptRoot/jsc-installer-notices.ps1"
+$JscSourceUrl = Resolve-JscSourceUrl $JscSourceUrl
 $root = Split-Path $PSScriptRoot -Parent
 $artifacts = Join-Path $root 'artifacts'
 if (-not $UseActivePackage) {
@@ -31,7 +34,9 @@ if (-not (Test-Path -LiteralPath $wixSource)) {
     Copy-Item -LiteralPath $download -Destination $wixSource
 }
 if ((Get-FileHash -LiteralPath $wixSource).Hash -ne $wixHash) { throw 'WiX source hash mismatch.' }
-$product = & python "$PSScriptRoot/msi/harvest.py" $source "$work/Payload.wxs" $wixSource
+$jscNotices = Join-Path $work 'JSC-Licenses'
+Write-JscInstallerNotices "$source/JSC-Licenses" $jscNotices $release.sourceHead $JscSourceUrl
+$product = & python "$PSScriptRoot/msi/harvest.py" $source "$work/Payload.wxs" $wixSource $jscNotices
 if ($LASTEXITCODE) { throw 'MSI payload verification failed.' }
 . "$PSScriptRoot/windows-signing.ps1"
 foreach ($file in @('quickxl.exe','bin/quickxl-cli.exe','ScriptWorker/QuickExcel.ScriptWorker.exe')) {
@@ -42,23 +47,23 @@ if (-not (Test-Path $wix)) {
     & dotnet tool install wix --version 4.0.6 --tool-path $wixDir
     if ($LASTEXITCODE) { throw 'WiX installation failed.' }
 }
+& cmake -S "$PSScriptRoot/msi" -B "$work/native" -A x64
+if ($LASTEXITCODE) { throw 'MSI checks configuration failed.' }
+& cmake --build "$work/native" --config Release
+if ($LASTEXITCODE) { throw 'MSI checks build failed.' }
+$checks = "$work/native/Release/InstallerChecks.dll"
+& "$PSScriptRoot/sign-windows-code.ps1" -CertificateThumbprint $CertificateThumbprint -Path $checks
 Push-Location $work
 try {
     & $wix extension add WixToolset.UI.wixext/4.0.6
     if ($LASTEXITCODE) { throw 'WiX UI extension installation failed.' }
-    & cmake -S "$PSScriptRoot/msi" -B "$work/native" -A x64
-    if ($LASTEXITCODE) { throw 'MSI checks configuration failed.' }
-    & cmake --build "$work/native" --config Release
-    if ($LASTEXITCODE) { throw 'MSI checks build failed.' }
-    $checks = "$work/native/Release/InstallerChecks.dll"
-    & "$PSScriptRoot/sign-windows-code.ps1" -CertificateThumbprint $CertificateThumbprint -Path $checks
     $msi = Join-Path $output "QuickExcel-$version-win-x64.msi"
     & $wix build "$PSScriptRoot/msi/Package.wxs" "$work/Payload.wxs" -arch x64 -ext WixToolset.UI.wixext/4.0.6 -culture zh-CN -d "Version=$version" -d "ProductCode=$product" -d "Checks=$checks" -d "Icon=$root/QuickExcel.Desktop.Avalonia/Assets/QuickExcel.ico" -d "LicenseRtf=$PSScriptRoot/msi/notices.rtf" -intermediatefolder "$work/wix" -pdbtype none -out $msi
     if ($LASTEXITCODE) { throw 'MSI link failed.' }
     & "$PSScriptRoot/sign-windows-code.ps1" -CertificateThumbprint $CertificateThumbprint -Path $msi
     (Get-FileHash -LiteralPath $msi).Hash + '  ' + [IO.Path]::GetFileName($msi) | Set-Content -LiteralPath "$msi.sha256" -Encoding ascii
     [ordered]@{version=$version; productCode=$product; sourceDirectory=$source; manifestSha256=$pointer.manifestSha256;
-        msiSha256=(Get-FileHash -LiteralPath $msi).Hash; certificateThumbprint=$CertificateThumbprint} |
+        msiSha256=(Get-FileHash -LiteralPath $msi).Hash; certificateThumbprint=$CertificateThumbprint; jscSourceUrl=$JscSourceUrl} |
         ConvertTo-Json | Set-Content -LiteralPath "$output/msi-release.json" -Encoding utf8
     Write-Host "PASS: $msi"
 } finally { Pop-Location }

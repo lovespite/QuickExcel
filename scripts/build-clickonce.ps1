@@ -5,16 +5,12 @@ param([Parameter(Mandatory)][string]$CertificateThumbprint,
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . "$PSScriptRoot/windows-signing.ps1"
+. "$PSScriptRoot/jsc-installer-notices.ps1"
 if (-not $IsWindows) { throw 'ClickOnce publishing requires Windows.' }
 # A ClickOnce package carries one source address instead of the large archive.
 # The repository address is the publisher-selected source entry point. The
 # rebuild notice records the source revision used by the verified local package.
-$JscSourceUrl = $JscSourceUrl.Trim()
-$sourceUri = $null
-if (-not [Uri]::TryCreate($JscSourceUrl, [UriKind]::Absolute, [ref]$sourceUri) -or
-    $sourceUri.Scheme -ne 'https' -or $sourceUri.UserInfo -or $JscSourceUrl -match '\s') {
-    throw 'Supply -JscSourceUrl with the public HTTPS address of the exact corresponding source, including QuickExcel modifications and build scripts.'
-}
+$JscSourceUrl = Resolve-JscSourceUrl $JscSourceUrl
 $root = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
 $artifacts = Join-Path $root 'artifacts'
 function ArtifactPath([string]$value) {
@@ -87,18 +83,7 @@ foreach ($file in $release.files) {
     New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $source $file.path) -Destination $destination
 }
-Set-Content -LiteralPath (Join-Path $payload 'JSC-Licenses/JSC-SOURCE.txt') -Value $JscSourceUrl -Encoding utf8
-$rebuildPath = Join-Path $payload 'JSC-Licenses/JSC-REBUILD.txt'
-$rebuild = Get-Content -LiteralPath $rebuildPath -Raw
-$rebuild = $rebuild.Replace('Corresponding source and QuickExcel bridge/build adjustments are supplied in JSC-CORRESPONDING-SOURCE.zip.',
-    'Download the corresponding source, including QuickExcel bridge/build adjustments, from the address in JSC-SOURCE.txt.')
-$rebuild = "QuickExcel source revision: $($release.sourceHead)`n" + $rebuild
-Set-Content -LiteralPath $rebuildPath -Value $rebuild -NoNewline -Encoding utf8
-$noticesPath = Join-Path $payload 'JSC-Licenses/JSC-THIRD-PARTY-NOTICES.txt'
-$notices = Get-Content -LiteralPath $noticesPath -Raw
-$notices = $notices.Replace('Original source headers and additional notices are retained in the accompanying source archives.',
-    'Original source headers and additional notices are available with the corresponding source; see JSC-SOURCE.txt.')
-Set-Content -LiteralPath $noticesPath -Value $notices -NoNewline -Encoding utf8
+Write-JscInstallerNotices "$payload/JSC-Licenses" "$payload/JSC-Licenses" $release.sourceHead $JscSourceUrl
 foreach ($file in @(Get-ChildItem -LiteralPath $payload -Recurse -File | Where-Object { $_.Name -match '^QuickExcel\..*\.(exe|dll)$|^quickxl\.exe$' })) {
     Assert-QuickExcelCodeSignature $file.FullName $CertificateThumbprint
 }
