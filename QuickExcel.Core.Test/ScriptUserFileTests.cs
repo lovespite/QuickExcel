@@ -18,7 +18,8 @@ public class ScriptUserFileTests : IDisposable
             ["main"] = new("scripts/main.js", initialization), ["action"] = new("scripts/action.js", action)
         }, ["main", "action"], scriptApiVersion: 4, bindings: [new("main","initialization"),new("action","actions")]);
         var doc = new WorkbookDocument(Book(Sheet("Data")).WithScriptModules(modules),
-            new(new TypedWorkbookStorage(), new WorkbookCalculator(new ScriptWorkerRuntimeFactory()), new ScriptWorkerActionExecutor()));
+            new(new TypedWorkbookStorage(), new WorkbookCalculator(new ScriptWorkerRuntimeFactory()),
+                new ScriptWorkerActionExecutor(autoFit: QuickExcel.Rendering.Skia.SkiaAutoFit.Create)));
         doc.Session.UserFilePicker = picker;
         doc.EnableScriptsAndCalculate();
         return doc;
@@ -222,8 +223,14 @@ public class ScriptUserFileTests : IDisposable
               results.getRange('C2').setFormulas([['=C1*2']]);
               if (JSON.stringify(results.getRange('B2:C2').getFormulas()) !== '[["","=C1*2"]]') throw Error('formula text');
               w.getActiveCell().setValue(results.getRange('C2').getValue());
+              const format = results.getRange('B1:C2').getFormat();
+              format.autofitColumns();
+              format.autofitRows();
+              results.getRange('B2:C2').select();
               await book.close();
               const again = await file.openWorkbook();
+              if (again.workbook.getActiveWorksheet().getName() !== 'Results' ||
+                  again.workbook.getSelectedRange().getAddress() !== 'B2:C2') throw Error('saved selection');
               if (again.workbook.getWorksheet('Results').getRange('B1').getValue() !== '=literal') throw Error('reopen');
               await again.close();
             }
@@ -235,6 +242,8 @@ public class ScriptUserFileTests : IDisposable
         Assert.Equal(8, saved.Sheets[0].GetCell(0, 0)!.Value.NumberValue);
         Assert.Equal("untouched", saved.Sheets[1].GetCell(2, 2)!.Value.TextValue);
         Assert.Equal("=C1*2", saved.Sheets[2].GetCell(1, 2)!.Content.FormulaText);
+        Assert.True(saved.Sheets[2].Columns[1].Width > saved.Sheets[2].Columns[2].Width);
+        Assert.True(saved.Sheets[2].Rows[1].Height > 0);
         if (extension == ".xlsq")
         {
             Assert.Equal(source.DocumentId, saved.DocumentId);
@@ -275,6 +284,12 @@ public class ScriptUserFileTests : IDisposable
               expectInvalidReference(() => leftCell.getIntersection(rightCell));
               expectInvalidReference(() => activeCell.getBoundingRect(leftCell));
               expectInvalidReference(() => rightCell.getBoundingRect(activeCell));
+              const down = QuickExcel.KeyboardDirection.down;
+              expectInvalidReference(() => leftCell.getExtendedRange(down, rightCell));
+              expectInvalidReference(() => activeCell.getExtendedRange(down, leftCell));
+              expectInvalidReference(() => rightCell.getExtendedRange(down, activeCell));
+              if (!leftCell.getExtendedRange(down, leftCell).getIsEntireColumn() ||
+                  !rightCell.getEntireRow().getIsEntireRow()) throw Error('selected workbook navigation');
               leftCell.setValue(11);
               rightCell.setValue(22);
               leftSheet.getRange('B1').copyFrom(leftCell);

@@ -184,16 +184,19 @@ public sealed class TypeScriptCompilerTests
               // @ts-expect-error A destination must be a FileHandle.
               await selected.saveAs("copy.xlsq", "xlsq");
               const first = selected.workbook.getWorksheets()[0];
-              const cells: (string | number | boolean)[][] = first.getRange('A1:B1').getValues();
+              const cells: (string | number | boolean)[][] = first.getRange(0, 0, 1, 2).getValues();
               const target = selected.workbook.addWorksheet('Results');
               target.getCell('A1').setValue(first.getCell(0, 0).getValue());
               target.getRange('A2:B2').setValues(cells);
               target.getRange('C2').setFormulas([['=B2+1']]);
               function formatHeading(sheet: QuickExcel.Selected.Worksheet) {
-                sheet.getRange('A1').getFormat().getFont().setBold(true);
+                sheet.getRange(0, 0, 1, 1).getFormat().getFont().setBold(true);
               }
               formatHeading(target);
               formatHeading(workbook.getActiveWorksheet());
+              workbook.getActiveWorksheet().getRange(0, 0, 1, 2);
+              // @ts-expect-error Numeric coordinates require both counts.
+              first.getRange(0, 0);
               // @ts-expect-error Formulas are text.
               target.getRange('C2').setFormulas([[123]]);
               // @ts-expect-error SelectedWorkbook exposes its object model through workbook.

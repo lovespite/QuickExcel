@@ -19,7 +19,7 @@ internal static class DesktopServices
         System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64;
     public static WorkbookServices Create() => new(new TypedWorkbookStorage(),
         new WorkbookCalculator(SupportsScripts ? new ScriptWorkerRuntimeFactory() : new UnavailableScripts()),
-        SupportsScripts ? new ScriptWorkerActionExecutor() : null);
+        SupportsScripts ? new ScriptWorkerActionExecutor(autoFit: QuickExcel.Rendering.Skia.SkiaAutoFit.Create) : null);
     private sealed class UnavailableScripts : IScriptRuntimeFactory
     {
         public IScriptRuntime Create(string source) => throw new PlatformNotSupportedException(UiText.Get("此平台尚未完成独立脚本沙箱，脚本执行不可用。"));

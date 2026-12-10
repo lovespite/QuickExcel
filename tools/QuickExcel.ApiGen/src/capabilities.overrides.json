@@ -11,14 +11,14 @@
       "getCell", "getRange", "getUsedRange", "getRangeByIndexes", "getRanges"
     ],
     "Range": [
-      "getAddress", "getAddressLocal", "getWorksheet", "getFormat", "getValue", "getValues", "setValue", "setValues",
+      "getAddress", "getAddressLocal", "getWorksheet", "select", "getFormat", "getValue", "getValues", "setValue", "setValues",
       "getFormula", "getFormulas", "setFormula", "setFormulas", "getText", "getTexts", "getValueType", "getValueTypes",
       "clear", "clearOrResetContents", "copyFrom", "calculate", "getRowIndex", "getColumnIndex", "getRowCount",
       "getColumnCount", "getCellCount", "getNumberFormat", "getNumberFormats", "setNumberFormat", "setNumberFormats",
-      "getNumberFormatCategory", "getNumberFormatCategories", "getCell", "getRow", "getColumn", "getEntireRow", "getEntireColumn",
+      "getNumberFormatCategory", "getNumberFormatCategories", "getCell", "getRow", "getColumn", "getEntireRow", "getEntireColumn", "getIsEntireRow", "getIsEntireColumn",
       "getOffsetRange", "getResizedRange", "getAbsoluteResizedRange", "getBoundingRect", "getIntersection", "getLastCell",
       "getLastRow", "getLastColumn", "getRowsAbove", "getRowsBelow", "getColumnsBefore", "getColumnsAfter", "getUsedRange",
-      "getSurroundingRegion", "getRangeEdge", "getMergedAreas", "merge", "unmerge", "getRowHidden", "setRowHidden",
+      "getSurroundingRegion", "getRangeEdge", "getExtendedRange", "getMergedAreas", "merge", "unmerge", "getRowHidden", "setRowHidden",
       "getColumnHidden", "setColumnHidden"
     ],
     "RangeAreas": ["getAddress", "getAreaCount", "getCellCount", "getAreas", "getWorksheet"],
@@ -26,7 +26,7 @@
       "getFill", "getFont", "getProtection", "getBorders", "getRangeBorder", "getHorizontalAlignment", "getVerticalAlignment",
       "getWrapText", "getShrinkToFit", "getIndentLevel", "getTextOrientation", "getRowHeight", "getColumnWidth",
       "setHorizontalAlignment", "setVerticalAlignment", "setWrapText", "setShrinkToFit", "setIndentLevel", "setTextOrientation",
-      "setRowHeight", "setColumnWidth"
+      "setRowHeight", "setColumnWidth", "autofitColumns", "autofitRows"
     ],
     "RangeFill": ["getColor", "setColor", "clear"],
     "RangeFont": [
@@ -170,7 +170,8 @@
           "kind": "local"
         },
         "getRange": {
-          "kind": "local"
+          "kind": "local",
+          "summary": "按 A1 地址或 getRange(row, col, rowCount, colCount) 获取区域。row、col 从 0 开始，行数和列数为正整数。"
         },
         "getUsedRange": {
           "kind": "host",
@@ -365,6 +366,13 @@
     },
     "Range": {
       "members": {
+        "select": {
+          "kind": "host",
+          "host": "setApi:Range.select",
+          "arity": 2,
+          "cost": 1,
+          "summary": "激活区域所在的工作表并选中该区域。保存工作簿时保留选区。"
+        },
         "getAddress": {
           "kind": "local"
         },
@@ -572,6 +580,12 @@
         "getEntireColumn": {
           "kind": "local"
         },
+        "getIsEntireRow": {
+          "kind": "local"
+        },
+        "getIsEntireColumn": {
+          "kind": "local"
+        },
         "getOffsetRange": {
           "kind": "local"
         },
@@ -740,6 +754,12 @@
           "arity": 2,
           "cost": 100000
         },
+        "getExtendedRange": {
+          "kind": "host",
+          "host": "getApi:Range.getExtendedRange",
+          "arity": 2,
+          "cost": 100000
+        },
         "group": {
           "kind": "host",
           "host": "setApi:Range.group",
@@ -774,6 +794,18 @@
     },
     "RangeFormat": {
       "members": {
+        "autofitColumns": {
+          "kind": "host",
+          "host": "setApi:RangeFormat.autofitColumns",
+          "arity": 2,
+          "cost": 20000
+        },
+        "autofitRows": {
+          "kind": "host",
+          "host": "setApi:RangeFormat.autofitRows",
+          "arity": 2,
+          "cost": 20000
+        },
         "getFill": {
           "kind": "local"
         },

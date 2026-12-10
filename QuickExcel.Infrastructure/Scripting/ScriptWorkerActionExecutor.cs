@@ -6,7 +6,8 @@ using QuickExcel.ScriptContracts;
 
 namespace QuickExcel.Runtime;
 
-public sealed class ScriptWorkerActionExecutor(string? executablePath = null, AutomationActionAccess? automation = null) : IScriptActionExecutor
+public sealed class ScriptWorkerActionExecutor(string? executablePath = null, AutomationActionAccess? automation = null,
+    Func<SheetAxis, IAutoFitMeasurer>? autoFit = null) : IScriptActionExecutor
 {
     private readonly string _executable = Path.GetFullPath(executablePath ?? Path.Combine(AppContext.BaseDirectory, "ScriptWorker", OperatingSystem.IsWindows() ? "QuickExcel.ScriptWorker.exe" : "QuickExcel.ScriptWorker"));
     private static ScriptModuleSet ExecutionModules(ScriptActionRequest request)
@@ -104,11 +105,11 @@ public sealed class ScriptWorkerActionExecutor(string? executablePath = null, Au
             if (request.Event is not null) return new(request.OperationId, request.Stamp.InputRevision, request.Name, [], []);
             throw new InvalidOperationException("找不到已绑定的操作脚本。");
         }
-        var adapter = request.Model is null ? null : new ScriptModelAdapter(request, linked.Token);
+        var adapter = request.Model is null ? null : new ScriptModelAdapter(request, linked.Token, autoFit: autoFit);
         using var deadlines = new ScriptPickerDeadline(linked, runtime, elapsed, timeLimit);
         // The broker also owns memory workbooks. OS files still require a picker or scope grant.
         var allowFiles = isAction && request.Snapshot.ScriptModules.ScriptApiVersion == 4;
-        using var files = allowFiles ? new ScriptUserFiles(request, deadlines.Begin, runtime.RoundCancellation, automation) : null;
+        using var files = allowFiles ? new ScriptUserFiles(request, deadlines.Begin, runtime.RoundCancellation, automation, autoFit) : null;
         var networkRequests = 0;
         var consoleOutput = isAction || request.Name == "@initialize" ? automation?.ConsoleOutput : null;
         int consoleLines = 0;

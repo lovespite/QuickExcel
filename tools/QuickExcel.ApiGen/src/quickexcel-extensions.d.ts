@@ -65,12 +65,16 @@ declare namespace QuickExcel {
   interface Worksheet {
     /** Get one cell by its A1 address. */
     getCell(address: string): Range;
+    /** Get a rectangle by zero-based row and column and positive row and column counts. */
+    getRange(row: number, col: number, rowCount: number, colCount: number): Range;
   }
 
   namespace Selected {
     interface Worksheet {
       /** Get one cell by its A1 address. */
       getCell(address: string): Range;
+      /** Get a rectangle by zero-based row and column and positive row and column counts. */
+      getRange(row: number, col: number, rowCount: number, colCount: number): Range;
     }
   }
 

@@ -57,10 +57,17 @@ internal sealed partial class ScriptModelAdapter
     }
     private object? RangeApi(WorksheetSnapshot sheet, CellRectangle range, string member, JsonElement[] args)
     {
+        if (member == "select")
+        {
+            Arity(args, 0);
+            Spend(1, true);
+            Model.SelectRange(sheet.Id, range);
+            return null;
+        }
         if (member == "getDataValidation") { Arity(args, 0); return Handle("DataValidation", new Dictionary<string, object?> { ["sheetId"] = sheet.Id.ToString(), ["address"] = range.ToString() }); }
         if (member.Contains("ConditionalFormat", StringComparison.Ordinal)) return RangeConditional(sheet, range, member, args);
         if (member is "find" or "replaceAll" or "removeDuplicates" or "autoFill" or "flashFill" or "calculate" or
-            "getHyperlink" or "setHyperlink" or "copyFrom" or "getSurroundingRegion" or "getRangeEdge" or
+            "getHyperlink" or "setHyperlink" or "copyFrom" or "getSurroundingRegion" or "getRangeEdge" or "getExtendedRange" or
             "group" or "ungroup" or "hideGroupDetails" or "showGroupDetails" or "clearOrResetContents")
             return RangeDataApi(sheet, range, member, args);
         if (member is "getUsedRange" or "getMergedAreas" or "getTables" or "getRowHidden" or "setRowHidden" or

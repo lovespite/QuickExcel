@@ -176,6 +176,12 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
     }
     public void Select(CellPosition position, bool extend = false)
     { if (Commit() && (BeforeSelection?.Invoke() ?? true)) SelectCore(position, extend, true); }
+    public void ShowSheetSelection()
+    {
+        var cell = Sheet.View.ActiveCell;
+        var area = Sheet.View.Selection?.Range ?? SheetSelection.At(cell).Range;
+        SelectCore(cell, false, false, new(area.Top, area.Left, area.Bottom, area.Right));
+    }
     private void SelectCore(CellPosition position, bool extend, bool focus, GridRange? restoredRange = null)
     {
         ClearDrawingObjectSelection();
@@ -184,7 +190,9 @@ public sealed partial class WorkbookGrid : UserControl, IGridSurface, IDisposabl
             _selectionAxis = saved.WholeAxis;
             _selection.Set(ExpandSelection(saved));
         }
-        var row = _rows.NearestVisible(position.Row); var col = _columns.NearestVisible(position.Column);
+        // A saved range can start on a hidden row or column. Keep its active cell inside the range.
+        var row = restoredRange.HasValue && position.Row < _rows.Count ? position.Row : _rows.NearestVisible(position.Row);
+        var col = restoredRange.HasValue && position.Column < _columns.Count ? position.Column : _columns.NearestVisible(position.Column);
         if (row < 0 || col < 0) return;
         var anchor = restoredRange?.WholeAxis is null ? CellAnchor(new(row, col)) : new CellPosition(row, col);
         if (!ProtectionSafety.CanSelect(_snapshot!, Sheet, anchor.Row, anchor.Column)) return;

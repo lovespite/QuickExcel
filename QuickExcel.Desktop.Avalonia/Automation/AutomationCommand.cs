@@ -145,7 +145,7 @@ internal static class AutomationCommand
         if (TypedWorkbookStorage.RequiresScriptContainer(snapshot)) throw new InvalidDataException("Expected a script-free XLSX workbook.");
         stage = "ActionFailed";
         using var document = new WorkbookDocument(snapshot.WithScriptModules(job.Modules),
-            new(storage, new WorkbookCalculator(new ScriptWorkerRuntimeFactory()), new ScriptWorkerActionExecutor(automation: access)));
+            new(storage, new WorkbookCalculator(new ScriptWorkerRuntimeFactory()), new ScriptWorkerActionExecutor(automation: access, autoFit: QuickExcel.Rendering.Skia.SkiaAutoFit.Create)));
         document.Session.Network.Configure(network);
         document.Session.Network.Authorize = (requested, _) => requested.SequenceEqual(job.Hosts);
         document.EnableScriptsAndCalculate(token);

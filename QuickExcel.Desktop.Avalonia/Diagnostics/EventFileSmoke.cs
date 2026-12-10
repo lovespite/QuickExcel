@@ -75,6 +75,7 @@ public sealed partial class MainWindow
               cell.getFormat().getFill().setColor('#ff0000');
               range.getFormat().getFill().setColor('#00ff00');
               workbook.getActiveWorksheet().getCell(0, 0).setValue(++calls);
+              workbook.getActiveWorksheet().getRange('D50:F52').select();
             }
             """, ScriptLanguage.TypeScript) }, ["main"], scriptApiVersion: 3, bindings: [new("main", "actions")])));
         await ApplyScriptsAsync();
@@ -84,6 +85,9 @@ public sealed partial class MainWindow
         var book = Document.Snapshot; var sheet = book.GetSheet(book.ActiveSheetId);
         check(book.Styles[sheet.GetStyleId(1, 1)].FillColor == "FF00FF00" && book.Styles[sheet.GetStyleId(2, 2)].FillColor == "FF00FF00" &&
             Document.GetCellValue(0, 0, 0) == "1", "Live objects use Avalonia's current selection and commit overlapping fill and value writes");
+        check(_grid.Current == new CellPosition(49, 3) && Rectangle(_grid.SelectionRanges.Single()) == CellRectangle.Parse("D50:F52") &&
+            _address.Text == "D50", "Range.select updates the grid and address on the active sheet");
+        _grid.SelectRange(new(1, 1, 2, 2), new(1, 1));
         await RunScriptActionAsync(_availableScriptActions.Single());
         check(Document.GetCellValue(0, 0, 0) == (OperatingSystem.IsWindows() ? "2" : "1"), "Windows workbook module state survives consecutive main executions");
         check(Document.Undo() && Document.GetCellValue(0, 0, 0) == (OperatingSystem.IsWindows() ? "1" : ""), "One undo restores the complete preceding main transaction");

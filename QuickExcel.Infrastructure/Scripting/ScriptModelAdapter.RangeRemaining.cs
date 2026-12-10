@@ -111,7 +111,7 @@ internal sealed partial class ScriptModelAdapter
         return new CellRectangle(top, left, bottom, right);
     }
 
-    private object GetRangeEdge(WorksheetSnapshot sheet, CellRectangle range, JsonElement[] args)
+    private object GetRangeEdge(WorksheetSnapshot sheet, CellRectangle range, JsonElement[] args, bool extend)
     {
         Arity(args, 1, 2);
         var direction = EnumName("KeyboardDirection", args[0]);
@@ -142,15 +142,23 @@ internal sealed partial class ScriptModelAdapter
         }
         else
         {
-            while (InBounds(nextRow, nextColumn) && !Content(nextRow, nextColumn)) { nextRow += dr; nextColumn += dc; }
-            if (!InBounds(nextRow, nextColumn))
+            // Outside the used extent there are no cells to inspect or charge to a file draft.
+            if (dr < 0) nextRow = Math.Min(nextRow, sheet.UsedRowCount - 1);
+            if (dc < 0) nextColumn = Math.Min(nextColumn, sheet.UsedColumnCount - 1);
+            bool InUsedExtent() => (uint)nextRow < (uint)sheet.UsedRowCount && (uint)nextColumn < (uint)sheet.UsedColumnCount;
+            while (InUsedExtent() && !Content(nextRow, nextColumn)) { nextRow += dr; nextColumn += dc; }
+            if (!InUsedExtent())
             {
                 nextRow = direction switch { "up" => 0, "down" => WorkbookLimits.MaxRows - 1, _ => active.Row };
                 nextColumn = direction switch { "left" => 0, "right" => WorkbookLimits.MaxColumns - 1, _ => active.Column };
             }
         }
         if (fileDraft is null) Spend(1, false);
-        return RangeHandle(sheet.Id, new(nextRow, nextColumn, nextRow, nextColumn));
+        var result = extend
+            ? new CellRectangle(Math.Min(range.Top, nextRow), Math.Min(range.Left, nextColumn),
+                Math.Max(range.Bottom, nextRow), Math.Max(range.Right, nextColumn))
+            : new CellRectangle(nextRow, nextColumn, nextRow, nextColumn);
+        return RangeHandle(sheet.Id, result);
     }
 
     private void GroupRange(WorksheetSnapshot sheet, CellRectangle range, string member, JsonElement[] args)

@@ -16,6 +16,29 @@ public sealed class ScriptP3Tests
     private static void Run(WorkbookDocument doc) { doc.EnableScriptsAndCalculate(); doc.RunAction("main"); }
 
     [Fact]
+    public void WorksheetGetRangeAcceptsZeroBasedRectanglesAndValidatesTheirBounds()
+    {
+        using var doc = Document("""
+            function main(workbook) {
+              const sheet = workbook.getActiveWorksheet();
+              if (sheet.getRange(0, 0, 1, 1).getAddress() !== 'A1' ||
+                  sheet.getRange(199999, 2047, 1, 1).getAddress() !== 'BZT200000')
+                throw Error('sheet boundary');
+              for (const args of [[1, 2], [0, 0, 1, 1, 1], ['A1', 0, 1, 1], [0, -1, 1, 1],
+                                  [0, 0, 1.5, 1], [0, 0, 0, 1], [199999, 0, 2, 1], [0, 2047, 1, 2]]) {
+                try { sheet.getRange(...args); }
+                catch (e) { if (e.code === 'InvalidArgument') continue; throw e; }
+                throw Error('accepted invalid rectangle');
+              }
+              sheet.getRange(1, 2, 2, 3).setValues([[1,2,3],[4,5,6]]);
+              if (sheet.getRange('C2:E3').getValues()[1][2] !== 6) throw Error('wrong destination');
+            }
+            """);
+        Run(doc);
+        Assert.Equal("6", doc.GetCellValue(0, 2, 4));
+    }
+
+    [Fact]
     public void NamedRegionsCreatedByTheEditorAreAccessibleFromScripts()
     {
         using var doc = Document("""

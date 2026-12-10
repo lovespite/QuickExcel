@@ -8,7 +8,7 @@ namespace QuickExcel.Runtime;
 
 /// <summary>One Action owns this broker and all of its non-transferable grants, streams and cursors.</summary>
 internal sealed partial class ScriptUserFiles(ScriptActionRequest request, Func<IDisposable> beginInteraction,
-    CancellationToken cancellation, AutomationActionAccess? automation = null) : IDisposable
+    CancellationToken cancellation, AutomationActionAccess? automation = null, Func<SheetAxis, IAutoFitMeasurer>? autoFit = null) : IDisposable
 {
     private const int Block = 64 * 1024, BufferedLimit = 4 * 1024 * 1024, DraftLimit = 16 * 1024 * 1024;
     private sealed class Entry(Target target, Stamp? stamp, bool directory, string access, string mode, bool delete)

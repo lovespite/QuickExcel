@@ -244,6 +244,67 @@ public sealed class ScriptWorkbookModelTests
     }
 
     [Fact]
+    public void RangeSelectCommitsLiveSelectionAndRoundTripsInBothFormats()
+    {
+        var storage = new TypedWorkbookStorage();
+        var report = new WorksheetSnapshot(SheetId.New(), "Report", mergedCells: ["D5:E6"],
+            view: new() { FrozenRows = 1, PaneTopLeftCell = new(1, 0) });
+        var source = Book(Sheet("Data"), report);
+        using var doc = new WorkbookDocument(source, new(storage, new WorkbookCalculator(new ScriptWorkerRuntimeFactory()), new ScriptWorkerActionExecutor()));
+        doc.Session.UpdateScriptSelection(source.ActiveSheetId, default, [new(0, 0, 0, 0), new(2, 2, 2, 2)]);
+        doc.RunConsole("""
+            workbook.getActiveCell().select();
+            if (workbook.getSelectedRanges().getAreaCount() !== 1) throw Error('multi-area selection');
+            const sheet = workbook.getWorksheet('Report');
+            sheet.getRange('B1').getEntireColumn().select();
+            if (workbook.getSelectedRange().getRowCount() !== 200000) throw Error('whole column');
+            if (sheet.getRange('E6:F7').select() !== undefined) throw Error('return value');
+            if (workbook.getActiveWorksheet().getName() !== 'Report' ||
+                workbook.getSelectedRange().getAddress() !== 'D5:F7' ||
+                workbook.getActiveCell().getAddress() !== 'D5') throw Error('selection');
+            """);
+        var selection = new SheetSelection(new(4, 3), new(4, 3, 6, 5));
+        void Check(WorkbookSnapshot book)
+        {
+            var sheet = book.GetSheet(book.ActiveSheetId);
+            Assert.Equal("Report", sheet.Name);
+            Assert.Equal(SheetPane.BottomLeft, sheet.View.ActivePane);
+            Assert.Equal(selection, sheet.View.Selection);
+            Assert.Empty(sheet.Cells);
+        }
+        Check(doc.Snapshot);
+        Assert.True(doc.Undo()); Assert.Equal(source.ActiveSheetId, doc.Snapshot.ActiveSheetId);
+        Assert.False(doc.CanUndo); Assert.True(doc.Redo()); Check(doc.Snapshot);
+        foreach (var extension in new[] { ".xlsx", ".xlsq" })
+        {
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + extension);
+            try { doc.Save(path); Check(storage.Open(path)); }
+            finally { File.Delete(path); }
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RangeSelectOnRestrictedSheetRollsBackSelectionAndCellWrites(bool hidden)
+    {
+        var restricted = new WorksheetSnapshot(SheetId.New(), "Restricted", visibility: hidden ? SheetVisibility.Hidden : SheetVisibility.Visible,
+            data: hidden ? null : new() { Protection = new() { SelectLockedCells = true } });
+        var source = Book(Sheet("Data"), restricted);
+        using var doc = new WorkbookDocument(source, new(new TypedWorkbookStorage(), new WorkbookCalculator(new ScriptWorkerRuntimeFactory()), new ScriptWorkerActionExecutor()));
+        Assert.ThrowsAny<Exception>(() => doc.RunConsole("""
+            const sheet = workbook.getActiveWorksheet();
+            sheet.getRange('B2:C3').select();
+            workbook.getActiveCell().setValue(7);
+            try { workbook.getWorksheet('Restricted').getRange('B1').select(); } catch {}
+            """));
+        Assert.Equal(source.ActiveSheetId, doc.Snapshot.ActiveSheetId);
+        Assert.Equal(source.Sheets[0].View, doc.Snapshot.Sheets[0].View);
+        Assert.Empty(doc.Snapshot.Sheets[0].Cells);
+        Assert.False(doc.CanUndo);
+    }
+
+    [Fact]
     public void MultipleAreasAreNotSilentlyExpandedToBoundingRectangle()
     {
         using var doc = Document("""

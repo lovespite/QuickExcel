@@ -9,6 +9,7 @@ namespace QuickExcel.Core;
 public sealed partial class ScriptWorkbookModel
 {
     private readonly WorkbookSnapshot _original;
+    private readonly ImmutableArray<CellRectangle> _initialSelection;
     private WorkbookSnapshot _working;
     private readonly Action _check;
     private readonly Func<WorkbookSnapshot, CancellationToken, CalculationResult>? _calculate;
@@ -22,7 +23,7 @@ public sealed partial class ScriptWorkbookModel
     private readonly HashSet<int> _reservedTableIds;
     internal ScriptWorkbookModel(WorkbookSnapshot snapshot, Action check, ImmutableArray<CellRectangle> selection,
         Func<WorkbookSnapshot, CancellationToken, CalculationResult>? calculate, HashSet<int> reservedTableIds)
-    { _original = _working = snapshot; _check = check; Selection = selection; _calculate = calculate; _reservedTableIds = reservedTableIds; }
+    { _original = _working = snapshot; _check = check; _initialSelection = selection; _calculate = calculate; _reservedTableIds = reservedTableIds; }
 
     /// <summary>Expose the ordinary script model over an isolated, script-disabled file draft.
     /// Each command goes through the private document session's validation and revision tracking.</summary>
@@ -45,7 +46,24 @@ public sealed partial class ScriptWorkbookModel
             var id = checked(_reservedTableIds.DefaultIfEmpty().Max() + 1); _reservedTableIds.Add(id); return id;
         }
     }
-    public ImmutableArray<CellRectangle> Selection { get; }
+    public ImmutableArray<CellRectangle> Selection
+    {
+        get
+        {
+            var sheet = View.GetSheet(_working.ActiveSheetId);
+            if (!HasSelectedRange && !_initialSelection.IsEmpty && sheet.Id == _original.ActiveSheetId &&
+                sheet.View.Selection == _original.GetSheet(sheet.Id).View.Selection) return _initialSelection;
+            return [sheet.View.Selection?.Range ?? SheetSelection.At(sheet.View.ActiveCell).Range];
+        }
+    }
+    internal bool HasSelectedRange { get; private set; }
+
+    public void SelectRange(SheetId sheetId, CellRectangle range)
+    {
+        // Selecting a rectangle writes one view record, regardless of how many cells it covers.
+        ExecuteObjectCommand(sheetId, 1, new SelectRangeCommand(sheetId, range));
+        HasSelectedRange = true;
+    }
     public bool HasPendingCalculation { get; private set; }
     public WorkbookSnapshot View { get { _check(); return _working; } }
     public WorkbookSnapshot ValueView { get { _check(); return _calculatedView ?? _working; } }
@@ -69,10 +87,7 @@ public sealed partial class ScriptWorkbookModel
             throw new InvalidOperationException("每次脚本最多读取 100000 个单元格。");
         if (_fileDraft is not null)
         {
-            // Imported caches (including XLSQ caches marked fresh by a previous session)
-            // cannot establish a value in a file opened with scripts disabled.
-            if (!_fileDraft.Calculate(cancellationToken)) throw new InvalidOperationException("Selected workbook calculation was superseded.");
-            _working = _calculatedView = _fileDraft.Snapshot;
+            CalculateValueView(cancellationToken);
             return;
         }
         var sheet = _working.GetSheet(sheetId);
@@ -88,9 +103,28 @@ public sealed partial class ScriptWorkbookModel
                 blank && (HasPendingCalculation || InitialResultsPending(cancellationToken)))
             { needed = true; break; }
         }
-        if (!needed) return;
+        if (needed) CalculateValueView(cancellationToken);
+    }
+
+    // Sparse display operations also see newly spilled cells that do not yet exist in the input draft.
+    public void PrepareSparseValueRead(CancellationToken cancellationToken)
+    {
+        _check(); cancellationToken.ThrowIfCancellationRequested();
+        if (_calculatedView is null && (_fileDraft is not null || HasPendingCalculation || InitialResultsPending(cancellationToken)))
+            CalculateValueView(cancellationToken);
+    }
+
+    private void CalculateValueView(CancellationToken cancellationToken)
+    {
         try
         {
+            if (_fileDraft is not null)
+            {
+                // Imported caches cannot establish a current value for a script-disabled file.
+                if (!_fileDraft.Calculate(cancellationToken)) throw new InvalidOperationException("Selected workbook calculation was superseded.");
+                _working = _calculatedView = _fileDraft.Snapshot;
+                return;
+            }
             if (_calculate is null) throw new InvalidOperationException("此会话未配置事务内公式计算器。");
             var result = _calculate(_working, cancellationToken);
             _check(); cancellationToken.ThrowIfCancellationRequested();
@@ -106,7 +140,7 @@ public sealed partial class ScriptWorkbookModel
     {
         if (_initialResultsPending is { } pending) return pending;
         foreach (var sheet in _original.Sheets)
-        foreach (var cell in sheet.Cells.Values)
+        foreach (var (_, cell) in sheet.Cells.EnumerateSpecialCells())
         {
             cancellationToken.ThrowIfCancellationRequested();
             if ((cell.Content.Kind == CellContentKind.Formula || cell.SpillOwner is not null) &&
@@ -281,6 +315,13 @@ public sealed partial class DocumentSession
     private SheetId? _scriptSelectionSheet;
     private CellPosition _scriptSelectionCell;
     private ImmutableArray<CellRectangle> _scriptSelection = [];
+    private long _scriptSelectionVersion;
+    public long ScriptSelectionVersion { get { lock (_gate) return _scriptSelectionVersion; } }
+    private void PublishScriptSelection()
+    {
+        _scriptSelection = [];
+        _scriptSelectionVersion++;
+    }
     public void UpdateScriptSelection(SheetId sheet, CellPosition cell, IEnumerable<CellRectangle> ranges)
     {
         lock (_gate)

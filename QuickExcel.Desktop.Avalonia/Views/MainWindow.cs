@@ -40,6 +40,7 @@ public sealed partial class MainWindow : Window
     private ILocalFileDialogs _files;
     private Guid _boundSession;
     private SheetId _boundSheet;
+    private long _boundScriptSelectionVersion;
     private bool _synchronizing, _formulaDirty, _allowClose, _closePending, _working;
     private CellAddress? _formulaOwner;
     private Task _operation = Task.CompletedTask;
@@ -337,6 +338,8 @@ public sealed partial class MainWindow : Window
         {
             _book.IsEnabled = !NonExecutionBusy; _menu.IsEnabled = !NonExecutionBusy;
             UpdateWorkbookMenus();
+            var selectionVersion = Document.Session.ScriptSelectionVersion;
+            var showSelection = selectionVersion != (_boundSession == Document.Session.SessionId ? _boundScriptSelectionVersion : 0);
             if (_boundSession != Document.Session.SessionId || _boundSheet != Document.Snapshot.ActiveSheetId)
             {
                 _formulaDirty = false; _formulaOwner = null;
@@ -345,6 +348,14 @@ public sealed partial class MainWindow : Window
                 UpdateScriptSelection();
             }
             else _grid.Refresh(Document.Snapshot);
+            if (showSelection)
+            {
+                _grid.ShowSheetSelection();
+                UpdateScriptSelection();
+                if (_grid.ScrollingCell is { } viewport)
+                    Document.Session.UpdateNavigation(_boundSheet, Document.Snapshot.GetSheet(_boundSheet).View.ActiveCell, viewport);
+            }
+            _boundScriptSelectionVersion = selectionVersion;
             var items = Document.Snapshot.Sheets.Where(s => s.Visibility == SheetVisibility.Visible).Select(s => new SheetItem(s.Id, s.Name, s.TabColor)).ToArray();
             if (_sheets.ItemsSource is not SheetItem[] prior || !prior.SequenceEqual(items)) _sheets.ItemsSource = items;
             _sheets.SelectedItem = items.FirstOrDefault(s => s.Id == Document.Snapshot.ActiveSheetId);

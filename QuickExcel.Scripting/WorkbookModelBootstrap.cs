@@ -194,6 +194,12 @@ public sealed partial class JscSession
             }
             function worksheet(sheetId) { return makeHandle('Worksheet', { sheetId }); }
             function range(sheetId, address) { return makeHandle('Range', { sheetId, address: modelAddress(address) }); }
+            function rangeByIndexes(sheetId, row, col, rowCount, colCount) {
+                checkIndex(row, 'row'); checkIndex(col, 'col');
+                if (!Number.isInteger(rowCount) || rowCount < 1 || !Number.isInteger(colCount) || colCount < 1)
+                    throw new ModelError('InvalidArgument', '行数和列数必须是正整数。');
+                return range(sheetId, rangeText(row, col, row + rowCount - 1, col + colCount - 1));
+            }
 
             const localMembers = {
                 Worksheet: {
@@ -214,13 +220,14 @@ public sealed partial class JscSession
                         }
                         return range(data.sheetId, text);
                     },
-                    getRange(address) { const data = dataOf(this); return range(data.sheetId, modelAddress(address)); },
+                    getRange(addressOrRow, col, rowCount, colCount) {
+                        const { sheetId } = dataOf(this);
+                        if (arguments.length === 1) return range(sheetId, addressOrRow);
+                        if (arguments.length === 4) return rangeByIndexes(sheetId, addressOrRow, col, rowCount, colCount);
+                        throw new ModelError('InvalidArgument', 'getRange 需要一个 A1 地址或四个数值参数。');
+                    },
                     getRangeByIndexes(startRow, startColumn, rowCount, columnCount) {
-                        const data = dataOf(this);
-                        checkIndex(startRow, 'startRow'); checkIndex(startColumn, 'startColumn');
-                        if (!Number.isInteger(rowCount) || rowCount < 1 || !Number.isInteger(columnCount) || columnCount < 1)
-                            throw new ModelError('InvalidArgument', '行数和列数必须是正整数。');
-                        return range(data.sheetId, rangeText(startRow, startColumn, startRow + rowCount - 1, startColumn + columnCount - 1));
+                        return rangeByIndexes(dataOf(this).sheetId, startRow, startColumn, rowCount, columnCount);
                     },
                     getRanges(address) {
                         const data = dataOf(this);
@@ -263,6 +270,8 @@ public sealed partial class JscSession
                         const data = dataOf(this), rect = rangeRect(data.address);
                         return range(data.sheetId, rangeText(0, rect.left, capabilities.limits.rows - 1, rect.right));
                     },
+                    getIsEntireRow() { return rangeSize(dataOf(this).address).columns === capabilities.limits.columns; },
+                    getIsEntireColumn() { return rangeSize(dataOf(this).address).rows === capabilities.limits.rows; },
                     getOffsetRange(rowOffset, columnOffset) {
                         const data = dataOf(this), rect = rangeRect(data.address);
                         if (!Number.isInteger(rowOffset) || !Number.isInteger(columnOffset))
@@ -394,6 +403,8 @@ public sealed partial class JscSession
                     try {
                         if (spec.host.startsWith('getApi:') || spec.host.startsWith('setApi:')) {
                             const result = callWorkbookModel(scope, spec.host, [data, args.map(value => apiArgument(value))]);
+                            if ((type === 'Range' && name === 'select') ||
+                                (type === 'RangeFormat' && (name === 'autofitColumns' || name === 'autofitRows'))) return;
                             if (name === 'getCreationDate' && (type === 'Comment' || type === 'CommentReply')) return new Date(result);
                             return result && typeof result === 'object' ? apiResult(result) : result === null &&
                                 ['getTable','getColumn','getColumnById','getColumnByName','getUsedRange','getChart','getComment','getCommentReply','getConditionalFormat','getCustom','getCellValue','getTextComparison','getPreset',

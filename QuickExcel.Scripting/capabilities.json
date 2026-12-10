@@ -166,6 +166,7 @@
         },
         "getRange": {
           "kind": "local",
+          "summary": "按 A1 地址或 getRange(row, col, rowCount, colCount) 获取区域。row、col 从 0 开始，行数和列数为正整数。",
           "signature": "getRange(address?: string): Range"
         },
         "getUsedRange": {
@@ -394,6 +395,14 @@
     },
     "Range": {
       "members": {
+        "select": {
+          "kind": "host",
+          "host": "setApi:Range.select",
+          "arity": 2,
+          "cost": 1,
+          "summary": "激活区域所在的工作表并选中该区域。保存工作簿时保留选区。",
+          "signature": "select(): void"
+        },
         "getAddress": {
           "kind": "local",
           "signature": "getAddress(): string"
@@ -640,6 +649,14 @@
           "kind": "local",
           "signature": "getEntireColumn(): Range"
         },
+        "getIsEntireRow": {
+          "kind": "local",
+          "signature": "getIsEntireRow(): boolean"
+        },
+        "getIsEntireColumn": {
+          "kind": "local",
+          "signature": "getIsEntireColumn(): boolean"
+        },
         "getOffsetRange": {
           "kind": "local",
           "signature": "getOffsetRange(rowOffset: number, columnOffset: number): Range"
@@ -842,6 +859,13 @@
           "cost": 100000,
           "signature": "getRangeEdge( direction: KeyboardDirection, activeCell?: Range | string ): Range"
         },
+        "getExtendedRange": {
+          "kind": "host",
+          "host": "getApi:Range.getExtendedRange",
+          "arity": 2,
+          "cost": 100000,
+          "signature": "getExtendedRange( direction: KeyboardDirection, activeCell?: Range | string ): Range"
+        },
         "group": {
           "kind": "host",
           "host": "setApi:Range.group",
@@ -881,6 +905,20 @@
     },
     "RangeFormat": {
       "members": {
+        "autofitColumns": {
+          "kind": "host",
+          "host": "setApi:RangeFormat.autofitColumns",
+          "arity": 2,
+          "cost": 20000,
+          "signature": "autofitColumns(): void"
+        },
+        "autofitRows": {
+          "kind": "host",
+          "host": "setApi:RangeFormat.autofitRows",
+          "arity": 2,
+          "cost": 20000,
+          "signature": "autofitRows(): void"
+        },
         "getFill": {
           "kind": "local",
           "signature": "getFill(): RangeFill"
@@ -3187,6 +3225,7 @@
       "getAddress",
       "getAddressLocal",
       "getWorksheet",
+      "select",
       "getFormat",
       "getValue",
       "getValues",
@@ -3220,6 +3259,8 @@
       "getColumn",
       "getEntireRow",
       "getEntireColumn",
+      "getIsEntireRow",
+      "getIsEntireColumn",
       "getOffsetRange",
       "getResizedRange",
       "getAbsoluteResizedRange",
@@ -3235,6 +3276,7 @@
       "getUsedRange",
       "getSurroundingRegion",
       "getRangeEdge",
+      "getExtendedRange",
       "getMergedAreas",
       "merge",
       "unmerge",
@@ -3271,7 +3313,9 @@
       "setIndentLevel",
       "setTextOrientation",
       "setRowHeight",
-      "setColumnWidth"
+      "setColumnWidth",
+      "autofitColumns",
+      "autofitRows"
     ],
     "RangeFill": [
       "getColor",

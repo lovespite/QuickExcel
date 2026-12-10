@@ -88,6 +88,43 @@ public sealed class ScriptP5Tests
     }
 
     [Fact]
+    public void RangeNavigationExtendsFromTheActiveCellAndRecognizesWholeAxes()
+    {
+        using var doc = Document("""
+            function main(workbook) {
+              const s = workbook.getActiveWorksheet(), dir = QuickExcel.KeyboardDirection;
+              const r = s.getRange('B3:C4');
+              function invalid(cell) {
+                try { r.getExtendedRange(dir.down, cell); } catch(e) { if (e.code === 'InvalidArgument') return; throw e; }
+                throw Error('expected invalid activeCell');
+              }
+              invalid('A1'); invalid('B3:B4'); invalid(workbook.getWorksheet('Other').getRange('B3'));
+              s.getRange('B3:B6').setValues([[1],[2],[3],[4]]);
+              s.getRange('C1').setFormula('=""');
+              s.getRange('F4').setValue('stop');
+              function address(actual, expected) {
+                if (actual.getAddress() !== expected) throw Error(actual.getAddress() + ' != ' + expected);
+              }
+              address(r.getExtendedRange(dir.down), 'B3:C6');
+              address(r.getExtendedRange(dir.up, 'C4'), 'B1:C4');
+              address(r.getExtendedRange(dir.right, s.getCell('C4')), 'B3:F4');
+              address(r.getExtendedRange(dir.left), 'A3:C4');
+              address(r.getExtendedRange(dir.down, 'C4'), 'B3:C200000');
+              address(s.getRange('BZT200000').getExtendedRange(dir.right), 'BZT200000');
+              const rows = r.getEntireRow(), columns = r.getEntireColumn();
+              const all = columns.getEntireRow();
+              if (r.getIsEntireRow() || r.getIsEntireColumn() ||
+                  !rows.getIsEntireRow() || rows.getIsEntireColumn() ||
+                  columns.getIsEntireRow() || !columns.getIsEntireColumn() ||
+                  !all.getIsEntireRow() || !all.getIsEntireColumn()) throw Error('whole axes');
+              address(workbook.getSelectedRange(), 'A1');
+            }
+            """);
+        doc.AddSheet("Other");
+        Run(doc);
+    }
+
+    [Fact]
     public void AutoFillExtendedTypesCoverValuesFormatsTrendsAndDates()
     {
         using var doc = Document("""

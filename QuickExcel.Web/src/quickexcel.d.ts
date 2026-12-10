@@ -4115,6 +4115,8 @@ declare namespace QuickExcel {
       getFormat(): RangeFormat;
       getFormulas(): string[][];
       setFormulas(formulas: string[][]): void;
+      getIsEntireColumn(): boolean;
+      getIsEntireRow(): boolean;
       getNumberFormats(): string[][];
       setNumberFormats(numberFormats: string[][]): void;
       getNumberFormatCategories(): NumberFormatCategory[][];
@@ -4139,6 +4141,7 @@ declare namespace QuickExcel {
       getColumnsBefore(count?: number): Range;
       getEntireColumn(): Range;
       getEntireRow(): Range;
+      getExtendedRange(direction: KeyboardDirection, activeCell?: Range | string): Range;
       getIntersection(anotherRange: Range | string): Range;
       getLastCell(): Range;
       getLastColumn(): Range;
@@ -4153,6 +4156,7 @@ declare namespace QuickExcel {
       getSurroundingRegion(): Range;
       getUsedRange(valuesOnly?: boolean): Range;
       merge(across?: boolean): void;
+      select(): void;
       unmerge(): void;
       getFormula(): string;
       setFormula(formula: string): void;
@@ -4193,6 +4197,8 @@ declare namespace QuickExcel {
       setVerticalAlignment(verticalAlignment: VerticalAlignment): void;
       getWrapText(): boolean;
       setWrapText(wrapText: boolean): void;
+      autofitColumns(): void;
+      autofitRows(): void;
       getBorders(): RangeBorder[];
       getRangeBorder(index: BorderIndex): RangeBorder;
     }
@@ -4306,12 +4312,16 @@ declare namespace QuickExcel {
   interface Worksheet {
     /** Get one cell by its A1 address. */
     getCell(address: string): Range;
+    /** Get a rectangle by zero-based row and column and positive row and column counts. */
+    getRange(row: number, col: number, rowCount: number, colCount: number): Range;
   }
 
   namespace Selected {
     interface Worksheet {
       /** Get one cell by its A1 address. */
       getCell(address: string): Range;
+      /** Get a rectangle by zero-based row and column and positive row and column counts. */
+      getRange(row: number, col: number, rowCount: number, colCount: number): Range;
     }
   }
 

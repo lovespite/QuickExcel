@@ -193,6 +193,7 @@ public sealed partial class DocumentSession : IDisposable
                     AdvanceCalculationGeneration(); _diagnostics = diagnostics; AppendConsole(diagnostics);
                     if (transientFiles is not null) _transientFiles = transientFiles;
                     if (action.Model is { } storageModel) _sessionStorage = storageModel.SessionStorageResult;
+                    if (action.Model?.HasSelectedRange == true) PublishScriptSelection();
                 }
                 return new(false, before.Revision);
             }
@@ -226,7 +227,10 @@ public sealed partial class DocumentSession : IDisposable
                             HistoryFrame.Capture(origin, prior?.Formatting is null ? prior?.End : null);
                         entry = new(start, HistoryFrame.Capture(after, start), changes,
                             draft.StructureChanged || first?.StructureChanged == true, first is null && draft.CalculationUnchanged)
-                            { IsCellPaste = cellPaste || first?.IsCellPaste == true };
+                        {
+                            IsCellPaste = cellPaste || first?.IsCellPaste == true,
+                            HasSelectedRange = action?.Model?.HasSelectedRange == true || first?.HasSelectedRange == true
+                        };
                     }
                 }
                 if (entry is not null && entry.StandaloneBytes > HistoryBudgetBytes)
@@ -253,6 +257,7 @@ public sealed partial class DocumentSession : IDisposable
                 }
                 AdvanceCalculationGeneration();
                 _snapshot = after;
+                if (action?.Model?.HasSelectedRange == true) PublishScriptSelection();
                 if (transientFiles is not null) _transientFiles = transientFiles;
                 if (action?.Model is { } storageModel) _sessionStorage = storageModel.SessionStorageResult;
                 if (action is null) QueueChangeEvents(before, after, draft.Changes);
@@ -405,6 +410,7 @@ public sealed partial class DocumentSession : IDisposable
             AdvanceCalculationGeneration();
             if (redo) { _redo.Pop(); _undo.AddLast(entry); }
             else { _undo.RemoveLast(); _redo.Push(entry); }
+            if (entry.HasSelectedRange) PublishScriptSelection();
             if (!entry.CalculationUnchanged) _diagnostics = [];
             change = new(_snapshot.Revision, ActualChanges(before, _snapshot, entry.Addresses), entry.StructureChanged, IsUndoOrRedo: true)
             { CalculationUnchanged = entry.CalculationUnchanged };
@@ -758,6 +764,7 @@ public sealed partial class DocumentSession : IDisposable
         public WorkbookSnapshot After => End.Stored;
         public long StandaloneBytes => Bytes + Start.FullBytes - Start.AddedBytes;
         public bool IsCellPaste { get; init; }
+        public bool HasSelectedRange { get; init; }
         public FormattingHistory? Formatting { get; init; }
         public IEnumerable<CellAddress> Addresses => Formatting?.Addresses(Before) ?? Changes.Select(c => c.Address);
         // Unchanged immutable input and metadata are shared. Count changed payloads and copied formula caches.

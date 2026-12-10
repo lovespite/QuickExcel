@@ -12,8 +12,122 @@ public sealed class ScriptP1Tests
     private static WorkbookDocument Document(string source, ScriptLanguage language = ScriptLanguage.JavaScript) => new(Book(Sheet("Data", (0, 0, N(42))))
         .WithScriptModules(new(new Dictionary<string, ScriptModule> { ["main"] = new(language == ScriptLanguage.TypeScript ? "scripts/main.ts" : "scripts/main.js",
             language == ScriptLanguage.TypeScript ? source.Replace("function main(workbook)", "function main(workbook: QuickExcel.Workbook)") : source, language) }, ["main"], scriptApiVersion: 3, bindings: [new("main", "actions")])),
-        new(new TypedWorkbookStorage(), new WorkbookCalculator(new ScriptWorkerRuntimeFactory()), new ScriptWorkerActionExecutor()));
+        new(new TypedWorkbookStorage(), new WorkbookCalculator(new ScriptWorkerRuntimeFactory()),
+            new ScriptWorkerActionExecutor(autoFit: QuickExcel.Rendering.Skia.SkiaAutoFit.Create)));
     private static void Run(WorkbookDocument doc) { doc.EnableScriptsAndCalculate(); doc.RunAction("main"); }
+
+    [Fact]
+    public void AutoFitMeasuresCurrentValuesWithinTheRangeAndPersistsIndependentSizes()
+    {
+        using var doc = Document("""
+            function main(workbook) {
+              const s = workbook.getActiveWorksheet();
+              s.getRange('A1').setValue('W'.repeat(24));
+              s.getRange('B2').setFormula('=A1');
+              s.getRange('C2').setValue('i');
+              s.getRange('C4').setValue('W'.repeat(90));
+              s.getRange('B2:C2').getFormat().autofitColumns();
+
+              s.getRange('D2:D3').setValues([['line'], ['one\ntwo\nthree']]);
+              s.getRange('D2:D3').getFormat().setWrapText(true);
+              s.getRange('E2').setValue('long\noutside\nthe\nrange\nof\nrows');
+              s.getRange('E2').getFormat().setWrapText(true);
+              s.getRange('D2:D3').getFormat().autofitRows();
+
+              const width = s.getRange('B2').getFormat().getColumnWidth();
+              const height = s.getRange('D3').getFormat().getRowHeight();
+              if (!(width > 2 * s.getRange('C2').getFormat().getColumnWidth() &&
+                    height > 1.5 * s.getRange('D2').getFormat().getRowHeight())) throw Error('axis measurements');
+              s.getRange('F1:G1').setValues([[width, height]]);
+            }
+            """, ScriptLanguage.TypeScript);
+        Run(doc);
+        var sheet = doc.Snapshot.Sheets[0];
+        var widthPoints = sheet.GetCell(0, 5)!.Value.NumberValue;
+        var heightPoints = sheet.GetCell(0, 6)!.Value.NumberValue;
+        Assert.InRange(Math.Abs(widthPoints - DrawingGeometry.ColumnSize(sheet, 1) * .75), 0, .75);
+        Assert.Equal(heightPoints, DrawingGeometry.RowSize(sheet, 2) * .75, 5);
+        Assert.Equal(new[] { 1, 2 }, sheet.Columns.Keys.Order());
+        Assert.Equal(new[] { 1, 2 }, sheet.Rows.Keys.Order());
+        Assert.True(doc.Undo());
+        Assert.Empty(doc.Snapshot.Sheets[0].Rows); Assert.Empty(doc.Snapshot.Sheets[0].Columns);
+        Assert.Equal("42", doc.GetCellValue(0, 0, 0));
+        Assert.False(doc.CanUndo); Assert.True(doc.Redo());
+        doc.Calculate();
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".xlsx");
+        try
+        {
+            doc.ExportXlsx(path);
+            var reopened = new TypedWorkbookStorage().Open(path).Sheets[0];
+            Assert.Equal(DrawingGeometry.ColumnSize(sheet, 1), DrawingGeometry.ColumnSize(reopened, 1));
+            Assert.Equal(DrawingGeometry.RowSize(sheet, 2), DrawingGeometry.RowSize(reopened, 2), 3);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void AutoFitLargeTextStaysWithinExcelDimensionLimits()
+    {
+        using var doc = Document("""
+            function main(workbook) {
+              const sheet = workbook.getActiveWorksheet();
+              const wide = sheet.getRange(0, 0, 1, 1), tall = sheet.getRange(0, 1, 1, 1);
+              wide.setValue('W'.repeat(600));
+              tall.setValue(Array(80).fill('line').join('\n'));
+              tall.getFormat().setWrapText(true);
+              wide.getFormat().autofitColumns();
+              tall.getFormat().autofitRows();
+            }
+            """);
+        Run(doc);
+        var sheet = doc.Snapshot.Sheets[0];
+        Assert.Equal(255d, sheet.Columns[0].Width);
+        Assert.Equal(409d, sheet.Rows[0].Height!.Value * .75, 6);
+    }
+
+    [Fact]
+    public void AutoFitWholeColumnsMeasureDistantDataAndSkipHiddenAndMergedCells()
+    {
+        using var doc = Document("""
+            function main(workbook) {
+              const s = workbook.getActiveWorksheet();
+              s.getRange('B2:C2').setValues([['x', 'same width']]);
+              s.getRange('B65535').setValue('same width');
+              s.getRange('B10:C10').merge();
+              s.getRange('B10').setValue('W'.repeat(100));
+              s.getRange('C20').setValue('W'.repeat(200));
+              s.getRange('C20').setRowHidden(true);
+              s.getRange('B2:C2').getEntireColumn().getFormat().autofitColumns();
+              if (s.getRange('B2').getFormat().getColumnWidth() !== s.getRange('C2').getFormat().getColumnWidth())
+                throw Error('sparse column scope');
+            }
+            """);
+        Run(doc);
+        var sheet = doc.Snapshot.Sheets[0];
+        Assert.True(sheet.Rows[19].Hidden);
+        Assert.Equal(new[] { 1, 2 }, sheet.Columns.Keys.Order());
+    }
+
+    [Theory]
+    [InlineData("autofitColumns")]
+    [InlineData("autofitRows")]
+    public void AutoFitRejectedByProtectionRollsBackEarlierWrites(string method)
+    {
+        using var doc = Document($$"""
+            function main(workbook) {
+              const s = workbook.getActiveWorksheet();
+              s.getRange('A1').setValue('changed');
+              s.getProtection().protect();
+              try { s.getRange('A1').getFormat().{{method}}(); } catch {}
+            }
+            """);
+        doc.EnableScriptsAndCalculate();
+        Assert.ThrowsAny<Exception>(() => doc.RunAction("main"));
+        var sheet = doc.Snapshot.Sheets[0];
+        Assert.Null(sheet.Data.Protection);
+        Assert.Empty(sheet.Rows); Assert.Empty(sheet.Columns);
+        Assert.Equal("42", doc.GetCellValue(0, 0, 0)); Assert.False(doc.CanUndo);
+    }
 
     [Theory]
     [InlineData(ScriptLanguage.JavaScript)] [InlineData(ScriptLanguage.TypeScript)]

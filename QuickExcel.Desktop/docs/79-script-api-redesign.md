@@ -73,8 +73,13 @@ function main(workbook: QuickExcel.Workbook, host: QuickExcel.Host) {
 ### 3.4 名称、地址与区域
 
 - A1 地址支持单格与矩形；整行、整列与带工作表前缀的地址暂不支持，抛 `InvalidArgument`。
+- `Worksheet.getRange(row, col, rowCount, colCount)` 是 QuickExcel 的数值重载。起始行、列从 0 开始，行数、列数为正整数。比如 `sheet.getRange(1, 2, 2, 3)` 与 `sheet.getRange("C2:E3")` 等价。
+- `Range.getExtendedRange(direction, activeCell?)` 返回包含原区域和指定方向数据边界的矩形，默认从左上格出发，也可传入区域内的单格地址或句柄。调用结果的 `select()` 即可在网格中选中它。
+- `Range.getIsEntireRow()` 判断矩形是否覆盖工作表的全部列，`Range.getIsEntireColumn()` 判断是否覆盖全部行。整张工作表的两项结果均为 `true`。
+- `range.getFormat().autofitColumns()` 和 `autofitRows()` 测量区域内可见、未合并单元格的显示内容，按列或行分别调整。要按整列或整行内容调整，可先调用 `getEntireColumn()` 或 `getEntireRow()`。脚本自动调整的上限为列宽 255 个字符单位、行高 409 磅。
 - 工作表可按名称或 ID 获取；重名时名称解析结果由宿主决定并保持稳定。
 - 多区域选区只能通过 `getSelectedRanges()` 获取；`getSelectedRange()` 在多区域时抛错，与 ExcelScript 一致。
+- `Range.select()` 激活区域所在的可见工作表，以左上角为活动格选中单个矩形；遇到合并单元格时按网格规则扩展选区。后续脚本调用立即读到新选区，成功提交后桌面显示该选区。选区随脚本事务撤销，并随 XLSX / XLSQ 保存和恢复。整行、整列选择只占一个视图操作。
 
 ## 4. 能力清单与运行时
 
@@ -214,7 +219,7 @@ function makeHandle(type, data) {
 | --- | --- | --- |
 | 字体、填充 | 字体名/大小/颜色、粗体、斜体、删除线、下划线；纯色填充和清除；混合格式标量读取返回 null | 上下标、色调与图案填充 |
 | 边框 | 四周与内部横/纵线、颜色、已建模的实线/虚线/点线/双线及可保存的粗细 | 对角线、点划线等未建模线型，以及无法无损保存的线型/粗细组合 |
-| 区域格式 | 对齐、换行、缩小、缩进、旋转、行高列宽（API 点与 Core DIP 换算）；数字格式标量/矩阵读写和分类；文本/值类型/公式矩阵 | 自动适应、阅读顺序、自动缩进和区域设置转换；颜色参数使用 #RRGGBB |
+| 区域格式 | 对齐、换行、缩小、缩进、旋转、行高列宽（API 单位为点）；数字格式标量/矩阵读写和分类；文本/值类型/公式矩阵。14.9 起可用 `RangeFormat.autofitColumns()` 和 `autofitRows()` 按区域内的显示内容分别调整各列宽、各行高 | 阅读顺序、自动缩进和区域设置转换；颜色参数使用 #RRGGBB |
 | 保护 | 单元格 locked/formulaHidden；无密码工作表 protect/unprotect、选项与状态读取 | 密码、暂停保护、可编辑范围 |
 | 表和列 | 按名称/ID 获取、稳定表/列句柄、创建、重命名、范围/行数、样式/条纹/首尾列标记、底边 resize、表尾 addRow/addRows、convertToRange/delete | 创建时必须有唯一普通文本表头和至少一行数据；暂不自动生成表头、中间插入、增删列或切换汇总/表头 |
 | 表尾追加 | 空白目标区追加并保持已有行；显式值矩阵或单空行 | 含汇总行、覆盖目标数据/链接/批注；不隐式移动表外数据 |
@@ -264,7 +269,7 @@ P2 定向证据在 `artifacts/test-results/api-p2/`：`ScriptP2Tests` 覆盖 JS/
 | 工作表管理 | `addWorksheet`、`getFirstWorksheet`/`getLastWorksheet`（含仅可见）、`getNext`/`getPrevious`、`delete`、`setName`、`getPosition`/`setPosition`、`getVisibility`/`setVisibility`、`getTabColor`/`setTabColor`、`getShowGridlines`/`setShowGridlines`、`getFreezePanes`（`freezeAt`/`freezeRows`/`freezeColumns`/`unfreeze`/`getLocation`）、`getRangeByIndexes`、`getRanges` | 不支持 `activate`；标准行高/列宽读写未开放。删除活动工作表时自动选择第一张可见工作表；不能隐藏最后一张可见工作表。 |
 | 命名区域 | 工作簿/工作表 `getNames`、`getNamedItem`、`addNamedItem`；`NamedItem.getName`、`delete`、`getFormula`/`setFormula`、`getValue`、`getType`、`getScope`、`getWorksheet`、`getRange` | 不支持 `getArrayValues`、`getComment`/`setComment`、`getVisible`/`setVisible`；`addNamedItem` 的 comment 参数显式拒绝。引用必须是单个矩形区域（Range 或工作簿限定 A1 字符串）或简单常量；名称遵循 Core 的校验规则。重命名后旧句柄按失效处理。 |
 | 区域导航 | `getCell`、`getRow`、`getColumn`、`getEntireRow`/`getEntireColumn`、`getOffsetRange`、`getResizedRange`、`getAbsoluteResizedRange`、`getBoundingRect`、`getIntersection`、`getLastCell`/`getLastRow`/`getLastColumn`、`getRowsAbove`/`getRowsBelow`、`getColumnsBefore`/`getColumnsAfter`、`getAddressLocal`、`getUsedRange`、`getMergedAreas`、`getTables` | `getSurroundingRegion`、`getRangeEdge`、`getSpecialCells`、`getVisibleView` 仍未实现。 |
-| 区域结构 | `merge`（含 `across`）、`unmerge`、`insert`、`delete`、`getRowHidden`/`setRowHidden`、`getColumnHidden`/`setColumnHidden` | `insert`/`delete` 只接受整行或整列区域；部分单元格位移仍显式拒绝。`select`、`getSpecialCells`、`getVisibleView` 等仍未实现。 |
+| 区域结构 | `merge`（含 `across`）、`unmerge`、`insert`、`delete`、`getRowHidden`/`setRowHidden`、`getColumnHidden`/`setColumnHidden` | `insert`/`delete` 只接受整行或整列区域；部分单元格位移仍显式拒绝。此阶段未提供的 `select` 已在 14.8 加入。 |
 
 结构操作按受影响的行/列数计入写预算（单次上限 20000），重复操作重复计费；合并、隐藏和插删仍经过 Core 命令的保护、合并区域与引用更新检查。工作表插入/删除、重命名和位置调整与单元格写入、命名区域同属一次动作，一次撤销整体回滚。
 

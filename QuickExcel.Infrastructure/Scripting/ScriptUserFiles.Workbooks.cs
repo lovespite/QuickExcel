@@ -35,7 +35,7 @@ internal sealed partial class ScriptUserFiles
             cancellation.ThrowIfCancellationRequested();
             _ = request.Model!.View; // The owning Action must still be authorized.
         });
-        return new(request, cancellation, model, _workbookCellBudget);
+        return new(request, cancellation, model, _workbookCellBudget, autoFit);
     }
 
     private string CreateMemoryWorkbook()
@@ -170,13 +170,19 @@ internal sealed partial class ScriptUserFiles
         {
             if (file is not null)
             {
-                var readsData = write ? method == "setApi:Range.copyFrom" : !IsWriteOnlyNavigation(method);
+                var readsData = write ? method is "setApi:Range.copyFrom" or "setApi:RangeFormat.autofitColumns" or "setApi:RangeFormat.autofitRows"
+                    : !IsWriteOnlyNavigation(method);
                 if (write && !file.Entry.CanWrite || readsData && !file.Entry.CanRead)
                     throw UserFileError.Denied();
                 if (method.StartsWith("getApi:", StringComparison.Ordinal) || method.StartsWith("setApi:", StringComparison.Ordinal))
                     Keys(arguments[0], "sheetId", "address", "side");
             }
-            var operandIndex = method switch { "setApi:Range.copyFrom" => 0, "getApi:Range.getRangeEdge" => 1, _ => -1 };
+            var operandIndex = method switch
+            {
+                "setApi:Range.copyFrom" => 0,
+                "getApi:Range.getRangeEdge" or "getApi:Range.getExtendedRange" => 1,
+                _ => -1
+            };
             if (operandIndex >= 0 && arguments[1].GetArrayLength() > operandIndex &&
                 arguments[1][operandIndex] is { ValueKind: JsonValueKind.Object } operand &&
                 (!operand.TryGetProperty("selectedWorkbook", out var owner) || owner.ValueKind != JsonValueKind.String || owner.GetString() != id))

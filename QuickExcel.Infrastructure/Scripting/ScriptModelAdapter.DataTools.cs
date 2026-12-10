@@ -38,7 +38,8 @@ internal sealed partial class ScriptModelAdapter
             case "getSurroundingRegion":
                 return GetSurroundingRegion(sheet, range, args);
             case "getRangeEdge":
-                return GetRangeEdge(sheet, range, args);
+            case "getExtendedRange":
+                return GetRangeEdge(sheet, range, args, extend: member == "getExtendedRange");
             case "group":
             case "ungroup":
                 GroupRange(sheet, range, member, args);

@@ -7,7 +7,7 @@ using QuickExcel.Scripting;
 namespace QuickExcel.Runtime;
 
 internal sealed partial class ScriptModelAdapter(ScriptActionRequest request, CancellationToken cancellation,
-    ScriptWorkbookModel? fileDraft = null, ScriptModelAdapter.CellBudget? sharedBudget = null)
+    ScriptWorkbookModel? fileDraft = null, ScriptModelAdapter.CellBudget? sharedBudget = null, Func<SheetAxis, IAutoFitMeasurer>? autoFit = null)
 {
     private const int MaxReadCells = 100_000;
     private const int MaxWriteCells = 20_000;
@@ -42,7 +42,7 @@ internal sealed partial class ScriptModelAdapter(ScriptActionRequest request, Ca
                 Spend(1, write: false);
                 var sheet = view.GetSheet(view.ActiveSheetId); var cell = sheet.View.ActiveCell;
                 var active = new CellRectangle(cell.Row, cell.Column, cell.Row, cell.Column);
-                var selection = fileDraft is null ? model.Selection : [sheet.View.Selection?.Range ?? active];
+                var selection = model.Selection;
                 value = new Dictionary<string, object?> { ["sheetId"] = sheet.Id.ToString(), ["cell"] = active.ToString(), ["ranges"] = selection.Select(r => r.ToString()).ToArray() };
             }
             else if (method == "sheets")

@@ -94,6 +94,12 @@ internal sealed partial class ScriptModelAdapter
         if (type == "RangeBorder") return BorderApi(sheet, range, Int(data.GetProperty("side")), member, args);
         if (type == "RangeFormat")
         {
+            if (member is "autofitColumns" or "autofitRows")
+            {
+                Arity(args, 0);
+                AutoFit(sheet.Id, range, member == "autofitRows" ? SheetAxis.Row : SheetAxis.Column);
+                return null;
+            }
             if (member is "getFont" or "getProtection")
             { Arity(args, 0); return Handle(member == "getFont" ? "RangeFont" : "FormatProtection", data); }
             if (member is "getBorders" or "getRangeBorder")
@@ -111,13 +117,14 @@ internal sealed partial class ScriptModelAdapter
                 if (write)
                 {
                     var points = Number(args[0]); if (points <= 0) throw Invalid("尺寸必须大于零。");
+                    var pixels = points * 4 / 3;
                     Write(sheet.Id, range, new SetAxisMetadataCommand(sheet.Id, row ? SheetAxis.Row : SheetAxis.Column,
-                        row ? range.Top : range.Left, row ? range.Bottom - range.Top + 1 : range.Right - range.Left + 1, points * 4 / 3));
+                        row ? range.Top : range.Left, row ? range.Rows : range.Columns, row ? pixels : ColumnWidth(pixels)));
                     return null;
                 }
                 Spend(row ? range.Bottom - range.Top + 1 : range.Right - range.Left + 1, false);
                 var sizes = Enumerable.Range(row ? range.Top : range.Left, row ? range.Bottom - range.Top + 1 : range.Right - range.Left + 1)
-                    .Select(i => row ? sheet.Rows.GetValueOrDefault(i)?.Height ?? sheet.DefaultRowHeight : sheet.Columns.GetValueOrDefault(i)?.Width ?? sheet.Data.DefaultColumnWidth ?? 64).Distinct().ToArray();
+                    .Select(i => row ? DrawingGeometry.RowSize(sheet, i) : DrawingGeometry.ColumnSize(sheet, i)).Distinct().ToArray();
                 return sizes.Length == 1 ? sizes[0] * 3 / 4 : null;
             }
         }
